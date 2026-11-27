@@ -160,6 +160,12 @@ int wmain(int argc,wchar_t** argv){
             const BOOL removed=DeleteFileW((f.dir/L"PulsePickerUiProof.dll").c_str());const DWORD remove_error=GetLastError();Check(!removed&&remove_error==ERROR_SHARING_VIOLATION,"lease blocks component removal",remove_error);
             WriteText(f.dir/L"extra.dll","x");Check(bundle::RecheckDirectory(lease)!=0,"recheck detects extra entry");Need(DeleteFileW((f.dir/L"extra.dll").c_str())!=FALSE);
             Check(bundle::RecheckDirectory(lease)==0,"recheck accepts unchanged identity set");
+            WriteText(f.dir/L"log"/L"pulse_shell.sample.dll.log","runtime host log");
+            Check(bundle::RecheckDirectory(lease)==0,"recheck tolerates flat runtime host logs");
+            WriteText(f.dir/L"log"/L"inject.dll","unexpected code");
+            Check(bundle::RecheckDirectory(lease)!=0,"recheck rejects unlisted code in runtime log");
+            Need(DeleteFileW((f.dir/L"log"/L"inject.dll").c_str())!=FALSE);
+            Check(bundle::RecheckDirectory(lease)==0,"recheck resumes after runtime log cleanup");
             pulse::dialog_launcher::ManagedLaunchProfile p;p.format_version=2;p.bundle_root=f.dir.wstring();p.manifest_digest=digest;p.host=lease.Host();p.runtime=lease.Runtime();p.target=lease.Host();p.cwd=root.wstring();p.control_root=root.wstring();
             e=pulse::dialog_launcher::CaptureProfile(p,lease.Launcher());Check(!e,"v2 captures full bundle binding",e);
             std::vector<unsigned char> encoded;pulse::dialog_launcher::ManagedLaunchProfile decoded;
@@ -178,6 +184,14 @@ int wmain(int argc,wchar_t** argv){
         run("incomplete automatic pair rejected",[](auto& f){f.Add("PulseDialogAutoControl.exe",Image(),false);f.Commit();});
         run("missing UI rejected",[](auto& f){Need(DeleteFileW((f.dir/L"PulsePickerUiProof.dll").c_str())!=FALSE);},ERROR_FILE_NOT_FOUND);
         run("unlisted file rejected",[](auto& f){WriteText(f.dir/L"extra.dll","x");});
+        {
+            Fixture f(root/std::to_wstring(++next));
+            WriteText(f.dir/L"log"/L"pulse_shell.sample.dll.log","runtime host log");
+            bundle::BundleLease lease;const DWORD e=bundle::VerifyBundle(f.dir.wstring(),{},lease);
+            Check(e==0,"runtime host log tolerated on fresh verification",e);Check(!!lease,"runtime host log keeps verified lease");
+        }
+        run("runtime log rejects unlisted code",[](auto& f){WriteText(f.dir/L"log"/L"inject.dll","unexpected code");});
+        run("runtime log rejects nested directories",[](auto& f){WriteText(f.dir/L"log"/L"nested"/L"note.log","unexpected tree");});
         run("byte tamper rejected",[](auto& f){std::fstream s(f.dir/L"lumatext.dll",std::ios::in|std::ios::out|std::ios::binary);s.put('X');Need(!!s);},ERROR_CRC);
         run("license tamper rejected",[](auto& f){WriteText(f.dir/L"licenses/Pulse/LICENSE","best");},ERROR_CRC);
         run("parent path escape rejected",[](auto& f){f.Change(0,[](auto& e){e.set("path","../outside.exe");});f.Commit();});

@@ -94,11 +94,15 @@ post-exit rejection. The 20-second fixture deadline remains unchanged.
 The new `--bundle <absolute-directory>` mode verifies schema/contract 1, the
 manifest marker, every listed file hash and size, PE architecture and ordinary /
 delay imports, required dynamic helpers/licenses, and absence of unlisted files.
+Root-level `log/*.log` files written beside the host image by third-party shell
+extensions are tolerated; any other unlisted file, and any non-`.log` entry or
+nested directory under `log/`, still fails verification.
 It uses the C++ verifier; Python is not needed to launch. This is integrity and
 version binding, not a publisher signature or additional dialog compatibility.
 Current C++ package entry names must be ASCII; parent/root paths may be Unicode.
 The launcher must itself be the verified package's `PulseDialogLauncher.exe`.
-Do not add logs, profiles or session control files inside a verified package.
+Do not add logs, profiles or session control files inside a verified package;
+the flat `log/*.log` runtime logs above are the only tolerated exception.
 
 ```
 <new-package>\PulseDialogLauncher.exe --bundle <absolute-new-package> --cwd <absolute-working-directory> --control-root <absolute-control-directory> -- <absolute-target.exe> <args>

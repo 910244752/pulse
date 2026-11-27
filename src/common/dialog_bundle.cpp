@@ -162,6 +162,15 @@ void Enumerate(const BundleLease::State& s) {
         Require(++count<=2048,ERROR_FILE_TOO_LARGE); auto attr=GetFileAttributesW(item.path().c_str()); Win(attr!=INVALID_FILE_ATTRIBUTES);
         Require(!(attr&FILE_ATTRIBUTE_REPARSE_POINT),ERROR_NOT_SUPPORTED);
         const auto relative=Lower(json::Utf8(item.path().lexically_relative(s.directory).generic_wstring()));
+        // Third-party shell extensions loaded by pulse_shell.exe can write their own
+        // logs beside the host image (for example "log/<host>.<module>.log"). These
+        // files are not on a module search path; accept only flat .log files so an
+        // unlisted executable or nested directory still fails verification.
+        if(relative=="log" || relative.starts_with("log/")) {
+            if(attr&FILE_ATTRIBUTE_DIRECTORY) Require(relative=="log",ERROR_INVALID_DATA);
+            else Require(relative.ends_with(".log"),ERROR_INVALID_DATA);
+            continue;
+        }
         // Installer transaction backups and unowned legacy data are never component
         // search paths. Keep them outside the installed component identity set.
         if(s.installed && (attr&FILE_ATTRIBUTE_DIRECTORY) && (relative==".pulse-setup" || relative=="dialogbridge")) {
