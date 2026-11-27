@@ -317,6 +317,7 @@ void ContextMenuController::StartQuery(
         return;
     }
     Close();
+    last_handler_statuses_.clear();
     if (draining_.token != 0 && draining_.token != token_ &&
         GetTickCount64() - draining_.since > kDrainMs) {
         if (operations_.close) operations_.close(draining_.token);
@@ -497,6 +498,11 @@ void ContextMenuController::CommitDisplay(std::vector<ui::FluentMenuItem> shown)
         for (const auto& child : row.children) diagnostic.Row(child.enabled ? L"committed-child-enabled" : L"committed-child-disabled", child.text);
     }
     shown_ = std::move(shown);
+    // New live ids in the displayed rows must stay clickable after a later
+    // answer replaces com_items_.
+    for (const auto& item : com_items_)
+        if (item.id != 0)
+            shown_actions_[CmdShellComBase + static_cast<int>(item.id)] = {item.verb, item.text};
     // Appended rows are shown rows from now on: late adds up, greyed is the
     // current state.
     reconcile_stats_.late += pending_stats_.late;
@@ -526,10 +532,20 @@ bool ContextMenuController::ExecuteShellCommand(
             text = live_item->text;
             verb = live_item->verb;
         }
+        if (text.empty() && verb.empty()) {
+            const auto shown = shown_actions_.find(command);
+            if (shown != shown_actions_.end()) {
+                verb = shown->second.first;
+                text = shown->second.second;
+            }
+        }
         if (!com_ready_ && wait_until_ready) wait_until_ready();
         uint32_t live = FindLiveComId(verb, text);
-        // A recycled session-local ID cannot stand in for a missing action.
-        if (token_ && (live != 0 || (!com_ready_ && (!text.empty() || !verb.empty())))) {
+        // A recycled session-local ID cannot stand in for a missing action,
+        // but the row may still be on screen from the cached layout while its
+        // handler was still running. Send verb/text and let the host look in
+        // the handler's rows (it gives late workers a moment before answering).
+        if (token_ && (live != 0 || !verb.empty() || !text.empty())) {
             if (operations_.invoke) operations_.invoke(token_, live, verb, text);
             token_ = 0;
         }
@@ -770,11 +786,14 @@ std::map<std::wstring, std::vector<std::wstring>> ContextMenuController::ComHand
 
 ContextMenuController::QueryCompletion ContextMenuController::CompleteComQuery(
     uint32_t token, std::vector<ops::ShellMenuItem> items, uint64_t completed_at,
-    bool partial, std::vector<ops::ShellMenuHandlerStatus> handlers) {
+    bool partial, std::vector<ops::ShellMenuHandlerStatus> handlers,
+    bool failed, uint32_t error) {
     QueryCompletion result;
     if (token != 0 && token == draining_.token && token != token_) {
         if (!partial) {
-            if (draining_.generation == cache_generation_)
+            // A dead session proved nothing about its handlers: keep the
+            // stored layout instead of recording an empty answer.
+            if (!failed && draining_.generation == cache_generation_)
                 StoreLayout(draining_.key, items, draining_.names, handlers);
             draining_ = {};
         }
@@ -789,6 +808,21 @@ ContextMenuController::QueryCompletion ContextMenuController::CompleteComQuery(
     result.accepted = true;
     result.partial = partial;
     result.cache_key = CacheKey(background_, extension_, paths_.size() > 1);
+    if (!handlers.empty()) last_handler_statuses_ = handlers;
+    if (failed) {
+        // The host died before answering. Keep the rows already on screen
+        // (the seeded cache is the only thing that can be invoked later) but
+        // stop waiting and never send an invoke into the dead session.
+        result.host_failed = true;
+        result.host_error = error;
+        com_ready_ = true;
+        token_ = 0;
+        if (query_started_at_ != 0 && completed_at >= query_started_at_) {
+            result.elapsed_ms = static_cast<uint32_t>(std::min<uint64_t>(
+                completed_at - query_started_at_, UINT32_MAX));
+        }
+        return result;
+    }
     // Without handler states a partial snapshot only holds the handlers that
     // finished inside the host's fast budget, so it must feed this session
     // and nothing else: caching an incomplete list made packaged verbs
@@ -950,6 +984,20 @@ uint32_t ContextMenuController::FindLiveComId(const std::wstring& text) const {
     return FindLiveComId({}, text);
 }
 
+std::vector<std::wstring> ContextMenuController::CrashSuspects() const {
+    std::vector<std::wstring> out;
+    std::unordered_set<std::wstring> seen;
+    const auto add = [&](const std::wstring& clsid) {
+        if (clsid.empty()) return;
+        std::wstring key = ipc::ToLowerVerb(clsid);
+        if (seen.insert(key).second) out.push_back(std::move(key));
+    };
+    for (const auto& status : last_handler_statuses_) add(status.clsid);
+    for (const auto& row : com_items_) add(row.clsid);
+    for (const auto& row : menu_com_items_) add(row.clsid);
+    return out;
+}
+
 uint32_t ContextMenuController::FindLiveComId(const std::wstring& verb,
                                               const std::wstring& text) const {
     // A row still painted from the cache has no host id yet.
@@ -975,6 +1023,14 @@ void ContextMenuController::OpenMenu(std::vector<ui::FluentMenuItem> base_items)
     menu_static_verbs_ = static_verbs_;
     display_snapshot_valid_ = true;
     menu_open_ = true;
+    shown_actions_.clear();
+    const auto record = [this](const std::vector<ops::ShellMenuItem>& items) {
+        for (const auto& item : items)
+            if (item.id != 0)
+                shown_actions_[CmdShellComBase + static_cast<int>(item.id)] = {item.verb, item.text};
+    };
+    record(menu_com_items_);
+    record(com_items_);
 }
 
 void ContextMenuController::BeginTiming(uint32_t input_to_open_ms, size_t rows,

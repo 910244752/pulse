@@ -5150,6 +5150,11 @@ enum class StringId : UINT {
     SetupEndRetry = IDS_SETUP_END_RETRY,
     SetupEndConfirm = IDS_SETUP_END_CONFIRM,
     SetupEndFailed = IDS_SETUP_END_FAILED,
+    CtxHandlerCrashDisabledTitle = IDS_CTX_HANDLER_CRASH_DISABLED_TITLE,
+    CtxHandlerCrashDisabledFormat = IDS_CTX_HANDLER_CRASH_DISABLED_FORMAT,
+    CtxMenuHostCrashed = IDS_CTX_MENU_HOST_CRASHED,
+    CtxMenuActionUnavailableTitle = IDS_CTX_MENU_ACTION_UNAVAILABLE_TITLE,
+    CtxMenuActionUnavailableFormat = IDS_CTX_MENU_ACTION_UNAVAILABLE_FORMAT,
 };
 
 bool IsLanguageId(std::wstring_view id) noexcept;

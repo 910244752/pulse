@@ -45,6 +45,11 @@ constexpr UINT WM_NETWORK_LOCATIONS = WM_APP + 73;
 constexpr UINT WM_ASSOC_CHANGED = WM_APP + 74;  // SHCNE_ASSOCCHANGED: default programs changed
 constexpr UINT WM_BITLOCKER_UNLOCK = WM_APP + 75;  // app::BitLockerUnlockResult* (bitlocker_unlock.h)
 constexpr UINT WM_RELEASE_WINDOW_STATES = WM_APP + 76;  // host: free retired window states (window_factory.h)
+// A clicked Explorer row did not run: lParam owns a CtxMenuActionFailure.
+constexpr UINT WM_CTX_ACTION_FAILED = WM_APP + 140;
+// Attribution finished: lParam owns a CtxHandlerCrashInfo (empty clsid = the
+// host died but no handler could be identified).
+constexpr UINT WM_CTX_HANDLER_CRASHED = WM_APP + 141;
 constexpr UINT WM_ARRANGE_WINDOWS = WM_APP + 129;
 constexpr UINT WM_MERGE_ALL_WINDOWS = WM_APP + 130;
 constexpr UINT WM_NEW_WINDOW = WM_APP + 77;  // open another window at this window's folder (M4a)

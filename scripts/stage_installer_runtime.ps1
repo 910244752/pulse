@@ -2,6 +2,8 @@ param([Parameter(Mandatory = $true)][string]$BuildDir, [switch]$RequireStaticRun
 $ErrorActionPreference = 'Stop'
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+# Portable / non-registered Build Tools installs are invisible to vswhere.
+if (-not $vs -and $env:PULSE_VS_INSTALL_DIR) { $vs = $env:PULSE_VS_INSTALL_DIR }
 if (-not $vs) { throw 'Visual Studio C++ redistributables not found.' }
 $redistRoot = Join-Path $vs 'VC/Redist/MSVC'
 $version = Get-ChildItem -LiteralPath $redistRoot -Directory |

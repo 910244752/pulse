@@ -1163,17 +1163,23 @@ void CollectHandlerItems(const CtxHandlerSlot& slot, bool background,
 
 uint32_t FindItemId(const std::vector<CtxItemOut>& items, uint32_t id,
                     const std::wstring& verb, const std::wstring& text) {
-    if (id != 0) {
-        for (const auto& item : items)
-            if (item.id == id) return item.id;
-    }
+    // An identity (verb/text) always wins over a numeric id: ids in a cached
+    // row can belong to the previous session, and handler menu ids shift with
+    // the folder's state (TortoiseSVN offers Update only inside a working
+    // copy). Falling back to such an id could run a different command.
+    const bool has_identity = !verb.empty() || !text.empty();
     if (!verb.empty()) {
         for (const auto& item : items)
             if (!item.has_children && item.id != 0 && item.verb == verb) return item.id;
     }
-    if (!text.empty()) {
+    if (has_identity && !text.empty()) {
         for (const auto& item : items)
             if (!item.has_children && item.id != 0 && item.text == text) return item.id;
+    }
+    if (has_identity) return 0;
+    if (id != 0) {
+        for (const auto& item : items)
+            if (item.id == id) return item.id;
     }
     return 0;
 }

@@ -1070,6 +1070,13 @@ struct ShellCtxItemsPayload {
     ops::ShellMenuAnswer answer;
 };
 
+// WM_CTX_ACTION_FAILED heap payload: a clicked Explorer row did not run.
+struct CtxMenuActionFailure {
+    uint32_t hr = 0;
+    std::wstring verb;
+    std::wstring text;
+};
+
 
 // WM_DETAILS_META heap payload (posted by the details-panel probe thread).
 // File times + SHGFI_TYPENAME + security/volume must stay off the UI thread —

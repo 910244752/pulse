@@ -84,6 +84,9 @@ struct ContextMenuPrefs {
     // key: "h:{CLSID}" of a handler the host reported hung. Returns true if
     // prefs changed.
     bool RecordComTiming(const std::wstring& key, uint32_t elapsed_ms);
+    // A handler that finished in a later query is not hung: reset its timeout
+    // streak. Returns true if prefs changed.
+    bool ClearComTimeout(const std::wstring& key);
     bool ComDeferred(const std::wstring& key) const;
     bool ComDisabled(const std::wstring& key) const;
     void SetComDisabled(const std::wstring& key, bool on);

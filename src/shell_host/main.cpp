@@ -1180,6 +1180,8 @@ struct CtxSessionData {
 struct CtxSlot {
     DWORD thread_id = 0;       // 0 until the session thread has a message queue
     bool close_requested = false;
+    // Invoke/close that arrived before the session thread had a queue.
+    std::vector<std::pair<UINT, LPARAM>> pending;
 };
 
 std::mutex g_ctx_mutex;
@@ -1432,6 +1434,13 @@ void CtxInvoke(const CtxSessionData& d, IContextMenu* menu, UINT id_first,
     info.lpDirectoryW = dir.empty() ? nullptr : dir.c_str();
     info.nShow = SW_SHOWNORMAL;
     const HRESULT hr = menu->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&info));
+    if (FAILED(hr)) {
+        wchar_t line[192];
+        swprintf_s(line, L"ctx invoke failed hr=0x%08lX id=%u offset=%u verb=%ls",
+                   static_cast<unsigned long>(hr), item_id,
+                   static_cast<unsigned>(item_id - id_first), verb_buf);
+        HostLog(line);
+    }
     SendDone(invoke_req_id, hr, false,
              FAILED(hr) ? L"context menu invoke failed" : L"");
 }
@@ -1588,11 +1597,27 @@ DWORD HandlerWorkerThreadImpl(LPVOID param) {
     return 0;
 }
 
+int HandlerWorkerCrashFilter(EXCEPTION_POINTERS* ep, const HandlerWorker* w) {
+    wchar_t mod[MAX_PATH]{};
+    HMODULE hm = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(ep->ExceptionRecord->ExceptionAddress), &hm);
+    if (hm) GetModuleFileNameW(hm, mod, ARRAYSIZE(mod));
+    wchar_t line[512];
+    swprintf_s(line, L"context menu handler CRASH clsid=%ls code=%08X addr=%p mod=%ls",
+               w && !w->desc.clsid_text.empty() ? w->desc.clsid_text.c_str() : L"?",
+               ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress,
+               hm ? mod : L"?");
+    HostLog(line);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 DWORD WINAPI HandlerWorkerThread(LPVOID param) {
     auto* w = static_cast<HandlerWorker*>(param);
     __try {
         return HandlerWorkerThreadImpl(param);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __except (HandlerWorkerCrashFilter(GetExceptionInformation(), w)) {
         if (w && w->done_event) SetEvent(w->done_event);
         return 0;
     }
@@ -1676,14 +1701,35 @@ DWORD CtxSessionThreadImpl(LPVOID param, const CtxSessionApi& api = {}) {
     MSG msg;
     PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
     bool closed_early = false;
+    std::vector<std::pair<UINT, LPARAM>> pending;
     {
         std::lock_guard<std::mutex> lock(g_ctx_mutex);
         auto it = g_ctx_sessions.find(sid);
         if (it == g_ctx_sessions.end() || it->second.close_requested) {
             closed_early = true;
-            g_ctx_sessions.erase(sid);
+            if (it != g_ctx_sessions.end()) {
+                pending.swap(it->second.pending);
+                g_ctx_sessions.erase(it);
+            }
         } else {
             it->second.thread_id = GetCurrentThreadId();
+            pending.swap(it->second.pending);
+        }
+    }
+    for (auto& message : pending) {
+        if (closed_early) {
+            if (message.first == WM_CTX_INVOKE) {
+                std::unique_ptr<CtxInvokeMsg> inv(reinterpret_cast<CtxInvokeMsg*>(message.second));
+                SendDone(inv->invoke_req_id, HRESULT_FROM_WIN32(ERROR_NOT_FOUND), false,
+                         L"context menu session expired");
+            }
+            continue;
+        }
+        if (!PostThreadMessageW(GetCurrentThreadId(), message.first, 0, message.second) &&
+            message.first == WM_CTX_INVOKE) {
+            std::unique_ptr<CtxInvokeMsg> inv(reinterpret_cast<CtxInvokeMsg*>(message.second));
+            SendDone(inv->invoke_req_id, HRESULT_FROM_WIN32(GetLastError()), false,
+                     L"context menu session not ready");
         }
     }
     if (closed_early) {
@@ -1694,8 +1740,23 @@ DWORD CtxSessionThreadImpl(LPVOID param, const CtxSessionApi& api = {}) {
     constexpr UINT kIdsPerHandler = 256;
     constexpr DWORD kFastBudgetMs = 80;
     // Handlers still busy by then are not responding: the menu settles
-    // without them and they are reported as timed out (#65).
-    constexpr DWORD kHandlerStuckMs = 5000;
+    // without them and they are reported as timed out (#65). Slow network
+    // shares need longer; PULSE_CTX_STUCK_MS lets diagnostics and tests
+    // measure the real completion time without changing the shipped policy.
+    // Slow network extensions (TortoiseSVN on a share) legitimately take
+    // several seconds; 5 s marked them "hung", fed the auto-disable, and made
+    // their cached rows look broken. The menu never waits for this final
+    // answer, and a click dispatches as soon as its own handler answers.
+    constexpr DWORD kHandlerStuckMs = 7000;
+    const DWORD stuck_limit = [] {
+        DWORD value = kHandlerStuckMs;
+        wchar_t env[32]{};
+        if (GetEnvironmentVariableW(L"PULSE_CTX_STUCK_MS", env, ARRAYSIZE(env)) > 0) {
+            const int parsed = _wtoi(env);
+            if (parsed >= 1000 && parsed <= 600000) value = static_cast<DWORD>(parsed);
+        }
+        return value;
+    }();
     const ULONGLONG started = GetTickCount64();
     UINT qcm_flags = QueryContextMenuFlags(*data);
     if (ContextDiagnosticsEnabled()) {
@@ -1885,7 +1946,7 @@ DWORD CtxSessionThreadImpl(LPVOID param, const CtxSessionApi& api = {}) {
     // merely be waiting on the loader lock, so it is not blamed either.
     auto collect_hung = [&] {
         std::vector<std::wstring> hung;
-        if (GetTickCount64() - handlers_started < kHandlerStuckMs) return hung;
+        if (GetTickCount64() - handlers_started < stuck_limit) return hung;
         bool send_to_running = false;
         const HandlerWorker* stuck = nullptr;
         size_t stuck_count = 0;
@@ -1921,8 +1982,21 @@ DWORD CtxSessionThreadImpl(LPVOID param, const CtxSessionApi& api = {}) {
         while (!all_workers_done() && !SessionCloseRequested(sid)) {
             pump_session_messages();
             if (SessionCloseRequested(sid)) break;
+            if (pending_invoke) {
+                // A cached row was clicked while handlers were still loading.
+                // As soon as that row exists in a finished handler, settle
+                // the menu and dispatch it instead of waiting for every slow
+                // or stuck extension up to the stuck limit.
+                auto settled = collect_items(statuses);
+                if (pulse::shell::FindItemId(settled, pending_invoke->item_id,
+                                             pending_invoke->verb,
+                                             pending_invoke->text) != 0) {
+                    items = std::move(settled);
+                    break;
+                }
+            }
             const ULONGLONG elapsed = GetTickCount64() - handlers_started;
-            if (elapsed >= kHandlerStuckMs) break;
+            if (elapsed >= stuck_limit) break;
             if (elapsed >= kFastBudgetMs) {
                 // First snapshot at the fast budget, then one more whenever
                 // further workers finished: a single hung extension must not
@@ -1998,6 +2072,55 @@ DWORD CtxSessionThreadImpl(LPVOID param, const CtxSessionApi& api = {}) {
         uint32_t live = pulse::shell::FindItemId(
             items, inv->item_id, inv->verb, inv->text);
         if (!workers.empty()) {
+            if (live == 0 && (!inv->verb.empty() || !inv->text.empty())) {
+                // The clicked row came from the cached layout and its handler
+                // had not produced rows when the query settled. Slow network
+                // extensions (TortoiseSVN on a share) can take many seconds;
+                // wait for every unfinished worker concurrently, scanning as
+                // they finish, before answering "unknown item". The default
+                // is generous; tests can shorten it with PULSE_CTX_LATE_INVOKE_MS.
+                ULONGLONG late_ms = 20000;
+                wchar_t env[32]{};
+                if (GetEnvironmentVariableW(L"PULSE_CTX_LATE_INVOKE_MS", env, ARRAYSIZE(env)) > 0) {
+                    const int parsed = _wtoi(env);
+                    if (parsed >= 100 && parsed <= 120000) late_ms = static_cast<ULONGLONG>(parsed);
+                }
+                const ULONGLONG wait_started = GetTickCount64();
+                const ULONGLONG deadline = wait_started + late_ms;
+                const HandlerWorker* matched = nullptr;
+                for (;;) {
+                    for (auto& w : workers) {
+                        if (!w || !worker_done(*w)) continue;
+                        live = pulse::shell::FindItemId(w->items, 0, inv->verb, inv->text);
+                        if (live != 0) {
+                            matched = w.get();
+                            break;
+                        }
+                    }
+                    if (live != 0) break;
+                    std::vector<HANDLE> waits;
+                    waits.reserve(workers.size());
+                    for (auto& w : workers)
+                        if (w && w->done_event && !worker_done(*w)) waits.push_back(w->done_event);
+                    if (waits.empty()) break;
+                    const ULONGLONG now = GetTickCount64();
+                    if (now >= deadline) break;
+                    const DWORD timeout =
+                        static_cast<DWORD>((std::min)(deadline - now, ULONGLONG{500}));
+                    WaitForMultipleObjects(static_cast<DWORD>(waits.size()), waits.data(),
+                                           FALSE, timeout);
+                }
+                wchar_t line[192];
+                if (matched) {
+                    swprintf_s(line, L"late invoke resolved in %llums handler=%ls id=%u",
+                               GetTickCount64() - wait_started,
+                               matched->desc.clsid_text.c_str(), live);
+                } else {
+                    swprintf_s(line, L"late invoke unresolved after %llums verb=%ls",
+                               GetTickCount64() - wait_started, inv->verb.c_str());
+                }
+                HostLog(line);
+            }
             HandlerWorker* target = nullptr;
             for (auto& w : workers) {
                 if (w && live >= w->id_first && live <= w->id_last) {
@@ -2006,6 +2129,16 @@ DWORD CtxSessionThreadImpl(LPVOID param, const CtxSessionApi& api = {}) {
                 }
             }
             if (target && target->thread_id && live != 0) {
+                // The row was resolved from verb/text (the app had no live id
+                // for a cached row). The worker invokes by numeric id, so
+                // carry the resolved id into the message; leaving 0 here made
+                // every cached-row click fail with "context menu invoke failed".
+                inv->item_id = live;
+                wchar_t line[224];
+                swprintf_s(line, L"dispatch invoke live=%u handler=%ls id_first=%u verb=%ls",
+                           live, target->desc.clsid_text.c_str(), target->id_first,
+                           inv->verb.c_str());
+                HostLog(line);
                 CtxInvokeMsg* raw = inv.release();
                 if (!PostThreadMessageW(target->thread_id, WM_CTX_INVOKE, 0,
                                         reinterpret_cast<LPARAM>(raw))) {
@@ -2159,11 +2292,13 @@ void PostCtxMessage(uint32_t session_id, UINT message, WPARAM wParam, LPARAM lPa
         return;
     }
     if (it->second.thread_id == 0) {
-        it->second.close_requested = true;
-        if (message == WM_CTX_INVOKE) {
-            std::unique_ptr<CtxInvokeMsg> inv(reinterpret_cast<CtxInvokeMsg*>(lParam));
-            SendDone(inv->invoke_req_id, HRESULT_FROM_WIN32(ERROR_NOT_READY), false,
-                     L"context menu session not ready");
+        // The session thread has not created its message queue yet (cold host,
+        // many extensions loading). Queue the request; failing here made a
+        // quick click on a cached row a silent no-op. An invoke must not
+        // cancel the menu; a close still marks the session for early exit.
+        if (message == WM_CTX_INVOKE || message == WM_CTX_CLOSE) {
+            it->second.pending.emplace_back(message, lParam);
+            if (message == WM_CTX_CLOSE) it->second.close_requested = true;
         }
         return;
     }
@@ -2194,7 +2329,14 @@ DWORD WINAPI ParentWatchdog(LPVOID param) {
     }
     WaitForSingleObject(h, INFINITE);
     CloseHandle(h);
-    if (g.running.load()) ExitProcess(0);
+    if (g.running.load()) {
+        // ExitProcess runs DLL_PROCESS_DETACH on this thread while handler
+        // workers may still be inside a third-party extension; Windows then
+        // reports crashes in "<extension>_unloaded" (TortoiseSVN on this
+        // machine). TerminateProcess tears the process down without that
+        // detach race, exactly like MaybeRecycleHost below.
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
     return 0;
 }
 
@@ -2332,6 +2474,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     }
 
     g.running.store(false);
+    {
+        // The window closed while a context-menu session was still running.
+        // CRT exit would detach extension DLLs beside those threads.
+        std::lock_guard<std::mutex> lock(g_ctx_mutex);
+        if (g_ctx_threads != 0) {
+            HostLog(L"Terminating host with context menu threads still running");
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+    }
     CancelIoEx(g.pipe, nullptr); // unblock reader thread's pending I/O
     if (reader) {
         WaitForSingleObject(reader, 2000);

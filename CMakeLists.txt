@@ -710,6 +710,7 @@ target_link_options(pulse PRIVATE /MAP)
     target_link_libraries(pulse PRIVATE propsys oleaut32)  # shell_window_registry.cpp
     target_link_libraries(pulse PRIVATE cfgmgr32)  # device_shell.cpp: portable device presence
     target_link_libraries(pulse PRIVATE winhttp crypt32 secur32)
+    target_link_libraries(pulse PRIVATE wevtapi)  # ctx_crash_attribution: Application Error events
     # System DLLs the first frame never calls: delay-loading them takes them
     # and their own imports out of the loader's work at every cold start.
     target_link_libraries(pulse PRIVATE delayimp)
@@ -1014,6 +1015,12 @@ target_link_libraries(pulse_packaged_ctx_test PRIVATE ole32 shell32 uuid shlwapi
 # A context-menu handler that never returns: pulse_shell recycles itself (#65).
 add_executable(pulse_shell_recycle_test src/bench/shell_recycle_test.cpp src/ipc/shell_client.cpp)
 target_link_libraries(pulse_shell_recycle_test PRIVATE ole32 shell32 uuid shlwapi bcrypt pulse_localization)
+
+# One real query through pulse_shell with a raised stuck limit: measures when
+# slow network extensions actually finish (PULSE_CTX_STUCK_MS).
+add_executable(pulse_ctx_slow_probe src/bench/ctx_slow_probe.cpp src/ipc/shell_client.cpp)
+target_link_libraries(pulse_ctx_slow_probe PRIVATE ole32 shell32 uuid shlwapi bcrypt pulse_localization)
+add_dependencies(pulse_ctx_slow_probe pulse_shell)
 
 add_executable(pulse_ctx_handlers_test src/bench/ctx_handlers_test.cpp
     src/shell_host/ctx_handlers.cpp src/shell_host/packaged_ctx_handlers.cpp)
@@ -2072,6 +2079,10 @@ add_executable(pulse_ctx_menu_controller_test src/bench/ctx_menu_controller_test
     src/app/context_menu_controller.cpp src/app/ctx_layout_cache.cpp
     src/app/context_menu_prefs.cpp src/app/builtin_menu_items.cpp)
 target_link_libraries(pulse_ctx_menu_controller_test PRIVATE pulse_localization shell32 shlwapi advapi32 ole32)
+
+add_executable(pulse_ctx_crash_attribution_test src/bench/ctx_crash_attribution_test.cpp
+    src/app/ctx_crash_attribution.cpp)
+target_link_libraries(pulse_ctx_crash_attribution_test PRIVATE advapi32 wevtapi user32)
 
 add_executable(pulse_shell_registry_watch_test src/bench/shell_registry_watch_test.cpp
     src/app/shell_registry_watch.cpp)

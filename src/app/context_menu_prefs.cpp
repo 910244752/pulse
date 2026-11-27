@@ -235,6 +235,13 @@ bool ContextMenuPrefs::RecordComTiming(const std::wstring& key, uint32_t elapsed
     return changed;
 }
 
+bool ContextMenuPrefs::ClearComTimeout(const std::wstring& key) {
+    auto it = slow_ext.find(key);
+    if (it == slow_ext.end() || it->second.timeout_hits == 0) return false;
+    it->second.timeout_hits = 0;
+    return true;
+}
+
 bool ContextMenuPrefs::ComDeferred(const std::wstring& key) const {
     auto it = slow_ext.find(key);
     return it != slow_ext.end() && (it->second.deferred || it->second.disabled);

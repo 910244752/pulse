@@ -57,6 +57,8 @@ inline constexpr UINT kHostRoutedMessages[] = {
     WM_NETWORK_CONNECT,        // share logon (the credential prompt stays owned by the waiting window)
     WM_EXPLORER_TAKEOVER,      // Explorer window takeover (opens in the most recent window)
     WM_SHELLCTX_ITEMS,         // shell context menu rows (M4a: the menu is open in the active window)
+    WM_CTX_ACTION_FAILED,      // a clicked Explorer row did not run (CtxMenuActionFailure)
+    WM_CTX_HANDLER_CRASHED,    // attribution result (the active window disables + toasts)
     WM_NETWORK_LIVE_SEARCH,    // a tab's live network walk (M6f: the tab may have moved to another window)
     WM_DEVICES_CHANGED,        // phone list (DeviceRegistry, device thread)
     WM_UI_KICK,                // folder changes / folder sizes ready (shared AppCore queues)

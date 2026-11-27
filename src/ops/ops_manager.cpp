@@ -2908,21 +2908,28 @@ void OpsManager::RecordShellDone(uint32_t id, uint32_t hr, bool cancelled, std::
                 return;
             }
         }
-        if (ConsumeCtxInvokeDone(id)) {
-            if (FAILED(static_cast<HRESULT>(hr)) && !cancelled) {
+        std::wstring invoke_verb, invoke_text;
+        if (ConsumeCtxInvokeDone(id, &invoke_verb, &invoke_text)) {
+            const bool failed = FAILED(static_cast<HRESULT>(hr)) && !cancelled;
+            std::function<void(uint32_t, std::wstring, std::wstring)> failure_cb;
+            if (failed) {
                 const DWORD code = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : hr;
                 wchar_t code_text[16]{};
                 swprintf_s(code_text, L"0x%08X", static_cast<unsigned>(hr));
                 error = std::wstring(l10n::Get(l10n::StringId::OpFailed).c_str()) + L" | " +
                     Win32Message(code) + L" (" + code_text + L")";
-                std::lock_guard<std::mutex> lock(menu_mutex_);
-                shell_verb_error_ = std::move(error);
+                {
+                    std::lock_guard<std::mutex> lock(menu_mutex_);
+                    shell_verb_error_ = std::move(error);
+                    failure_cb = menu_failure_cb_;
+                }
             }
             ctx_invoke_done_.fetch_add(1, std::memory_order_acq_rel);
             if (notify_) notify_();
+            if (failure_cb) failure_cb(hr, std::move(invoke_verb), std::move(invoke_text));
             return;
         }
-        if (ConsumeCtxQueryDone(id)) return;
+        if (ConsumeCtxQueryDone(id, hr, cancelled)) return;
         {
             std::lock_guard<std::mutex> lock(done_mutex_);
             if (!shell_request_ids_.contains(id) || done_results_.contains(id)) return;
@@ -3219,6 +3226,12 @@ void OpsManager::SetShellMenuCallback(ShellMenuCallback cb) {
     menu_cb_ = std::move(cb);
 }
 
+void OpsManager::SetShellMenuFailureCallback(
+    std::function<void(uint32_t hr, std::wstring verb, std::wstring text)> cb) {
+    std::lock_guard<std::mutex> lock(menu_mutex_);
+    menu_failure_cb_ = std::move(cb);
+}
+
 uint32_t OpsManager::QueryShellMenu(std::vector<std::wstring> paths, void* owner_hwnd,
                                     bool background, bool extended,
                                     std::vector<std::wstring> disabled_clsids) {
@@ -3309,7 +3322,7 @@ std::wstring OpsManager::TakeShellVerbError() {
     return std::exchange(shell_verb_error_, std::wstring());
 }
 
-bool OpsManager::ConsumeCtxQueryDone(uint32_t id) {
+bool OpsManager::ConsumeCtxQueryDone(uint32_t id, uint32_t hr, bool cancelled) {
     ShellMenuCallback cb;
     uint32_t token = 0;
     {
@@ -3321,14 +3334,30 @@ bool OpsManager::ConsumeCtxQueryDone(uint32_t id) {
         menu_session_by_token_.erase(token);
         cb = menu_cb_;
     }
-    // An empty final response ends the UI token, including synchronous failures.
-    if (cb) cb(token, {}, false, {});
+    // The query ends without RSP_CTX_ITEMS: the host died, timed out, or the
+    // request could not be sent. Tell the UI so it stops waiting and can
+    // attribute the crash instead of treating this as an empty menu.
+    ShellMenuAnswer answer;
+    if (FAILED(static_cast<HRESULT>(hr)) && !cancelled) {
+        answer.failed = true;
+        answer.error = hr;
+    }
+    if (cb) cb(token, {}, false, std::move(answer));
     return true;
 }
 
-bool OpsManager::ConsumeCtxInvokeDone(uint32_t id) {
+bool OpsManager::ConsumeCtxInvokeDone(uint32_t id, std::wstring* verb, std::wstring* text) {
     std::lock_guard<std::mutex> lock(menu_mutex_);
-    return ctx_invoke_ids_.erase(id) != 0;
+    auto it = ctx_invoke_ids_.find(id);
+    if (it == ctx_invoke_ids_.end()) return false;
+    ctx_invoke_ids_.erase(it);
+    const auto identity = ctx_invoke_identity_.find(id);
+    if (identity != ctx_invoke_identity_.end()) {
+        if (verb) *verb = identity->second.first;
+        if (text) *text = identity->second.second;
+        ctx_invoke_identity_.erase(identity);
+    }
+    return true;
 }
 
 bool OpsManager::TakeCtxInvokeDone() {
@@ -3381,9 +3410,11 @@ void OpsManager::DispatchMenuJob(const MenuJob& job) {
             menu_token_by_session_.erase(session);
         }
         const uint32_t id = client.InvokeContextMenu(session, job.item_id,
-            job.verb, job.text, [this](uint32_t request) {
+            job.verb, job.text,
+            [this, verb = job.verb, text = job.text](uint32_t request) {
                 std::lock_guard<std::mutex> lock(menu_mutex_);
                 ctx_invoke_ids_.insert(request);
+                ctx_invoke_identity_[request] = {verb, text};
             });
         if (id == 0) {
             ctx_invoke_done_.fetch_add(1, std::memory_order_acq_rel);

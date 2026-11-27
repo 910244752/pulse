@@ -87,6 +87,7 @@ namespace pulse::app { bool RunMediaColumnResizeCapture(); }
 #include "network_connect.h"
 #include "context_menu.h"
 #include "context_menu_controller.h"
+#include "ctx_crash_attribution.h"
 #include "shell_verbs.h"
 #include "places.h"
 #include "batch_rename.h"
@@ -1919,6 +1920,13 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                                   reinterpret_cast<LPARAM>(payload)))
                     delete payload;
             });
+            s->ops.SetShellMenuFailureCallback(
+                [notify = ServiceWindow(*s)](uint32_t hr, std::wstring verb, std::wstring text) {
+                    auto* payload = new CtxMenuActionFailure{hr, std::move(verb), std::move(text)};
+                    if (!PostMessageW(notify, WM_CTX_ACTION_FAILED, 0,
+                                      reinterpret_cast<LPARAM>(payload)))
+                        delete payload;
+                });
             if (!s->pending_undo_json.empty()) s->ops.UndoFromJson(s->pending_undo_json);
         }
 
@@ -3397,11 +3405,18 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         auto* payload = reinterpret_cast<ShellCtxItemsPayload*>(lParam);
         const uint32_t token = static_cast<uint32_t>(wParam);
         if (s && payload) {
+            const auto handler_states = payload->answer.handlers;
             const auto completed = s->context_menu.CompleteComQuery(
                 token, std::move(payload->items), GetTickCount64(), payload->partial,
-                std::move(payload->answer.handlers));
+                std::move(payload->answer.handlers), payload->answer.failed,
+                payload->answer.error);
             if (completed.accepted) {
                 bool prefs_changed = false;
+                for (const auto& status : handler_states) {
+                    if (status.done && s->ctxMenuPrefs.ClearComTimeout(
+                            ipc::HandlerCatalogKey(status.clsid)))
+                        prefs_changed = true;
+                }
                 if (!completed.partial) {
                     // The host names only a handler provably hung on its own
                     // at its stuck limit (collect_hung); three such hangs
@@ -3417,6 +3432,17 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     }
                 }
                 if (prefs_changed) s->ctxMenuPrefs.Save();
+                if (completed.host_failed) {
+                    // The menu host died while this menu was opening. The rows
+                    // stay (cache), but the click could not be delivered; name
+                    // and disable the extension that crashed it.
+                    diagnostics::runtime::Event("ctx_host_failed",
+                        {{"error", completed.host_error}});
+                    FILETIME since{};
+                    GetSystemTimeAsFileTime(&since);
+                    app::StartCtxCrashAttribution(hwnd, WM_CTX_HANDLER_CRASHED,
+                        s->context_menu.CrashSuspects(), since);
+                }
                 // Partial answers with handler states update the layout too.
                 SaveCtxLayoutIfDirty(*s);
                 RefreshOpenCtxMenu(*s);
@@ -3427,6 +3453,67 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
         }
         delete payload;
+        return 0;
+    }
+
+    case WM_CTX_HANDLER_CRASHED: {
+        std::unique_ptr<app::CtxHandlerCrashInfo> info(
+            reinterpret_cast<app::CtxHandlerCrashInfo*>(lParam));
+        if (s && info) {
+            const std::wstring name = !info->module.empty() ? app::BaseNameOf(info->module)
+                : info->clsid;
+            if (!info->clsid.empty()) {
+                const std::wstring key = ipc::HandlerCatalogKey(info->clsid);
+                const bool newly_disabled = !s->ctxMenuPrefs.ComDisabled(key);
+                if (newly_disabled) {
+                    s->ctxMenuPrefs.SetComDisabled(key, true);
+                    s->ctxMenuPrefs.Save();
+                }
+                diagnostics::runtime::TextEvent("ctx_handler_crash_disabled",
+                    {{"module", name}, {"clsid", info->clsid}},
+                    {{"newly_disabled", newly_disabled ? 1u : 0u}});
+                if (newly_disabled) {
+                    std::wstring message(
+                        l10n::Get(l10n::StringId::CtxHandlerCrashDisabledFormat));
+                    if (const size_t at = message.find(L"{name}"); at != std::wstring::npos)
+                        message.replace(at, 6, name);
+                    s->notification_toast.Show(hwnd,
+                        l10n::Get(l10n::StringId::CtxHandlerCrashDisabledTitle), message);
+                }
+            } else {
+                s->notification_toast.Show(hwnd,
+                    l10n::Get(l10n::StringId::CtxMenuHostCrashed), std::wstring());
+            }
+        }
+        return 0;
+    }
+    case WM_CTX_ACTION_FAILED: {
+        std::unique_ptr<CtxMenuActionFailure> failed(
+            reinterpret_cast<CtxMenuActionFailure*>(lParam));
+        if (s && failed) {
+            const DWORD code = HRESULT_FACILITY(failed->hr) == FACILITY_WIN32
+                ? HRESULT_CODE(failed->hr) : failed->hr;
+            const bool host_gone = code == ERROR_BROKEN_PIPE ||
+                code == ERROR_PIPE_NOT_CONNECTED || code == ERROR_NO_DATA ||
+                code == ERROR_TIMEOUT;
+            diagnostics::runtime::Event("ctx_menu_action_failed",
+                {{"hr", failed->hr}, {"host_gone", host_gone ? 1u : 0u}});
+            if (host_gone) {
+                // The host died with the invoke in flight: attribute the crash.
+                FILETIME since{};
+                GetSystemTimeAsFileTime(&since);
+                app::StartCtxCrashAttribution(hwnd, WM_CTX_HANDLER_CRASHED,
+                    s->context_menu.CrashSuspects(), since);
+            } else if (failed->hr == E_INVALIDARG || code == ERROR_NOT_FOUND) {
+                // The cached row no longer exists in this menu (a folder-state
+                // dependent extension such as TortoiseSVN). Drop the stale
+                // layout so the next menu is live, and say why nothing ran.
+                s->context_menu.InvalidateCaches();
+                s->notification_toast.Show(hwnd,
+                    l10n::Get(l10n::StringId::CtxMenuActionUnavailableTitle),
+                    l10n::Get(l10n::StringId::CtxMenuActionUnavailableFormat));
+            }
+        }
         return 0;
     }
 
@@ -5006,7 +5093,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
             }
             if (app::IsHostRoutedMessage(message)) {
                 if (target) return SendMessageW(target->hwnd, message, wParam, lParam);
-                if (message == WM_RECYCLE_SEARCH)
+                if (message == WM_CTX_HANDLER_CRASHED)
+                    delete reinterpret_cast<app::CtxHandlerCrashInfo*>(lParam);
+                else if (message == WM_CTX_ACTION_FAILED)
+                    delete reinterpret_cast<CtxMenuActionFailure*>(lParam);
+                else if (message == WM_RECYCLE_SEARCH)
                     delete reinterpret_cast<RecycleSearchReply*>(lParam);
                 else if (message == WM_RECYCLE_INFO) {
                     std::unique_ptr<fs::RecycleBinInfo> info(reinterpret_cast<fs::RecycleBinInfo*>(lParam));

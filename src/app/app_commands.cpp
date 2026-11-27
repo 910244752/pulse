@@ -2707,17 +2707,31 @@ void MaybePrefetchHoverCtxMenu(AppState& s) {
 // then swap in this session's live ids when RSP_CTX_ITEMS lands.
 void PumpShellMenuMessages(AppState& s) {
     MSG msg{};
-    // Static verb reads report to the host window (host_routing.h).
+    // Shell context-menu answers are posted to the process host window
+    // (host_routing.h forwards them), while static verb reads report there
+    // too. The old wait only looked at s.hwnd, so a menu answer that arrived
+    // while the UI was waiting sat in the host queue until the 15 s timeout
+    // and the window was judged "not responding".
     const HWND verbs_window = ServiceWindow(s);
     while (PeekMessageW(&msg, s.hwnd, WM_SHELLCTX_ITEMS, WM_SHELLCTX_ITEMS, PM_REMOVE) ||
+           PeekMessageW(&msg, verbs_window, WM_SHELLCTX_ITEMS, WM_SHELLCTX_ITEMS, PM_REMOVE) ||
            PeekMessageW(&msg, verbs_window, WM_SHELL_VERBS, WM_SHELL_VERBS, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    // Keep the window painting while the host finishes; input is deliberately
+    // left queued so a click cannot re-enter the menu flow.
+    while (PeekMessageW(&msg, nullptr, WM_PAINT, WM_PAINT, PM_REMOVE) ||
+           PeekMessageW(&msg, nullptr, WM_TIMER, WM_TIMER, PM_REMOVE)) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 }
 
 void WaitForShellMenuReady(AppState& s) {
-    s.context_menu.WaitUntilReady(s.hwnd, [&s] { PumpShellMenuMessages(s); });
+    // The host settles within its 5 s stuck budget; a dead host now reports
+    // failure immediately. 15 s was enough for Windows to call us hung.
+    s.context_menu.WaitUntilReady(s.hwnd, [&s] { PumpShellMenuMessages(s); }, 1000);
 }
 
 void ScheduleFolderRefresh(AppState& s) {

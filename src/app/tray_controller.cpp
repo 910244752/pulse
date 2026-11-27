@@ -8,6 +8,14 @@
 
 namespace pulse::app {
 namespace {
+// Stable notification-area identity. Shell_NotifyIcon keys an icon by
+// (hWnd, uID); a relaunched Pulse used to add a second icon while the dead
+// process's ghost stayed behind. A GUID identity makes the new instance take
+// over the same slot.
+// {8A4C1D2E-6F3B-4A7C-9E5D-2B1F0C3A4D6E}
+constexpr GUID kPulseTrayIconGuid = {
+    0x8a4c1d2e, 0x6f3b, 0x4a7c, {0x9e, 0x5d, 0x2b, 0x1f, 0x0c, 0x3a, 0x4d, 0x6e}
+};
 void LogPlacement(const char* event, HWND window, bool snapshot, bool applied = false) {
     if (!diagnostics::runtime::Enabled()) return;
     RECT rect{};
@@ -59,8 +67,9 @@ NOTIFYICONDATAW TrayController::IconData(UINT flags) const {
     NOTIFYICONDATAW data{};
     data.cbSize = sizeof(data);
     data.hWnd = icon_window_;
-    data.uID = 1;
-    data.uFlags = flags;
+    data.uID = 1;  // ignored with NIF_GUID, kept for shells without GUID icons
+    data.uFlags = flags | NIF_GUID;
+    data.guidItem = kPulseTrayIconGuid;
     data.uCallbackMessage = kCallbackMessage;
     if (flags & NIF_ICON) {
         data.hIcon = LoadIconW(instance_, MAKEINTRESOURCEW(IDI_PULSE));
@@ -76,8 +85,16 @@ bool TrayController::SetVisible(bool visible) {
     if (visible) {
         if (icon_added_) return true;
         auto data = IconData(NIF_MESSAGE | NIF_ICON | NIF_TIP);
-        icon_added_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE ||
-                      Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
+        icon_added_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+        if (!icon_added_) {
+            // A killed instance can leave the GUID slot behind. Delete the
+            // stale registration and add ours, so clicks reach this process
+            // instead of the dead one's window.
+            auto stale = IconData();
+            Shell_NotifyIconW(NIM_DELETE, &stale);
+            icon_added_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE ||
+                          Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
+        }
         return icon_added_;
     }
     if (icon_added_) {

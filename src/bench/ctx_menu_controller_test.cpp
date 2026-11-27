@@ -858,6 +858,43 @@ int wmain(int argc, wchar_t** argv) {
               "last reserved Shell ID remains handled, including stale tokens");
     }
 
+    {
+        // A cached row clicked while its handler has not answered: the app
+        // must still send its identity (verb/text) with id 0, so the host can
+        // resolve the late handler. Regression: id 0 used to be dropped.
+        app::ContextMenuController controller;
+        uint32_t token = 100;
+        app::ContextMenuController::ShellOperations operations;
+        operations.query = [&](std::vector<std::wstring>, HWND, bool, bool,
+                               std::vector<std::wstring>) { return ++token; };
+        uint32_t invoked_id = 999;
+        std::wstring invoked_verb, invoked_text;
+        operations.invoke = [&](uint32_t, uint32_t id, std::wstring verb, std::wstring text) {
+            invoked_id = id;
+            invoked_verb = std::move(verb);
+            invoked_text = std::move(text);
+        };
+        controller.SetShellOperations(std::move(operations));
+        const std::vector<ops::ShellMenuItem> rows = {
+            Row(1794, L"{30351349-7b7d-4fcc-81b4-1e394ca267eb}", L"tsvn_update",
+                L"SVN 更新(U)") };
+        controller.StartQuery(prefs, nullptr, { L"C:/wc" }, true, L":bg", false, {}, {});
+        controller.CompleteComQuery(token, rows, 100, false);
+        controller.StartQuery(prefs, nullptr, { L"C:/wc2" }, true, L":bg", false, {}, {});
+        Check(controller.com_predicted() && controller.com_items().size() == 1 &&
+                  Predicted(controller.com_items()[0].id),
+              "the SVN row is painted from the cache");
+        controller.OpenMenu({});
+        int waited = 0;
+        controller.ExecuteShellCommand(
+            static_cast<int>(app::CmdShellComBase + controller.com_items()[0].id),
+            [&] { ++waited; }, {});
+        Check(waited == 1, "a cached row with no live answer waits for the host");
+        Check(invoked_id == 0 && invoked_verb == L"tsvn_update" &&
+                  invoked_text == L"SVN 更新(U)",
+              "the cached row reaches the host by verb/text, not a stale id");
+    }
+
     std::printf("%s\n", failures ? "FAILED" : "ALL PASSED");
     return failures ? 1 : 0;
 }

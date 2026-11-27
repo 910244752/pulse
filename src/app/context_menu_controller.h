@@ -54,6 +54,10 @@ public:
         bool partial = false;
         uint32_t elapsed_ms = 0;
         std::wstring cache_key;
+        // The host died before answering. The menu keeps its rows but no
+        // invocation can run; the caller attributes the crash.
+        bool host_failed = false;
+        uint32_t host_error = 0;
     };
 
     // ".docx", ":folder", ...; several selected items add "|m".
@@ -110,6 +114,9 @@ public:
     bool CompleteStaticVerbs(const std::wstring& extension,
                              std::vector<StaticVerb> verbs, uint32_t generation);
     void InvalidateCaches();
+    // Identities shown in the current menu, by Fluent command id. A click uses
+    // them when the live item list has already been replaced by a later answer.
+    std::unordered_map<int, std::pair<std::wstring, std::wstring>> shown_actions_;
     uint32_t cache_generation() const { return cache_generation_; }
     bool HasCachedStaticVerbs(const std::wstring& extension) const {
         return static_cache_.contains(extension);
@@ -151,7 +158,11 @@ public:
     QueryCompletion CompleteComQuery(uint32_t token,
                                      std::vector<ops::ShellMenuItem> items,
                                      uint64_t completed_at, bool partial = false,
-                                     std::vector<ops::ShellMenuHandlerStatus> handlers = {});
+                                     std::vector<ops::ShellMenuHandlerStatus> handlers = {},
+                                     bool failed = false, uint32_t error = 0);
+    // CLSIDs worth checking against a crash report: the handlers of the last
+    // answer plus every row's handler. Used after the host dies.
+    std::vector<std::wstring> CrashSuspects() const;
     // Per-handler times and row counts stored for a key (nullptr: none).
     const CtxHandlerStats* ComHandlerStats(const std::wstring& key) const;
     // Every handler the stored layouts measured, each CLSID once with its
@@ -203,6 +214,9 @@ private:
     bool com_predicted_ = false;  // com_items_ were seeded from com_cache_
     std::vector<ops::ShellMenuItem> com_items_;
     std::vector<ops::ShellMenuItem> menu_com_items_;
+    // Handler states of the last answer (partial or complete); when the host
+    // dies, these name the extensions that were running.
+    std::vector<ops::ShellMenuHandlerStatus> last_handler_statuses_;
     std::vector<StaticVerb> static_verbs_;
     std::vector<StaticVerb> menu_static_verbs_;
     bool display_snapshot_valid_ = false;

@@ -5158,5 +5158,10 @@
 #define IDS_SETUP_END_RETRY                                                              6436
 #define IDS_SETUP_END_CONFIRM                                                            6437
 #define IDS_SETUP_END_FAILED                                                             6438
+#define IDS_CTX_HANDLER_CRASH_DISABLED_TITLE                                             6439
+#define IDS_CTX_HANDLER_CRASH_DISABLED_FORMAT                                            6440
+#define IDS_CTX_MENU_HOST_CRASHED                                                        6441
+#define IDS_CTX_MENU_ACTION_UNAVAILABLE_TITLE                                            6442
+#define IDS_CTX_MENU_ACTION_UNAVAILABLE_FORMAT                                           6443
 
 #endif  // PULSE_STRING_IDS_H

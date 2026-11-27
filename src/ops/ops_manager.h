@@ -361,6 +361,11 @@ struct ShellMenuAnswer {
     std::vector<std::wstring> slow_clsids;
     // Empty from an older host or the no-handler fallback menu.
     std::vector<ShellMenuHandlerStatus> handlers;
+    // The host died before answering. `handlers` still carries the last
+    // partial answer when one arrived, so the UI can identify the module
+    // that crashed it (ctx_crash_attribution).
+    bool failed = false;
+    uint32_t error = 0;
 };
 
 class OpsManager {
@@ -483,6 +488,10 @@ public:
         std::function<void(uint32_t token, std::vector<ShellMenuItem> items, bool partial,
                            ShellMenuAnswer answer)>;
     void SetShellMenuCallback(ShellMenuCallback cb);
+    // A context-menu invoke failed. Fires on the shell client's reader thread
+    // with the clicked identity; PostMessage from it, do not paint.
+    void SetShellMenuFailureCallback(
+        std::function<void(uint32_t hr, std::wstring verb, std::wstring text)> cb);
     // Returns a token identifying the session (0 when the manager is stopped).
     uint32_t QueryShellMenu(std::vector<std::wstring> paths, void* owner_hwnd,
                             bool background, bool extended,
@@ -657,8 +666,8 @@ private:
     void LoadRecoveryJournal();
     void PersistJournal();
     std::wstring JournalJsonLocked() const;
-    bool ConsumeCtxQueryDone(uint32_t id);
-    bool ConsumeCtxInvokeDone(uint32_t id);   // true = RSP_DONE was a menu invoke
+    bool ConsumeCtxQueryDone(uint32_t id, uint32_t hr, bool cancelled);
+    bool ConsumeCtxInvokeDone(uint32_t id, std::wstring* verb, std::wstring* text);
     void OnCtxItems(uint32_t client_id, std::vector<ShellMenuItem> items, bool partial,
                     ShellMenuAnswer answer);
 
@@ -785,6 +794,8 @@ private:
     std::deque<MenuJob> menu_queue_;
     bool menu_dispatching_ = false;
     ShellMenuCallback menu_cb_;
+    std::function<void(uint32_t hr, std::wstring verb, std::wstring text)> menu_failure_cb_;
+    std::map<uint32_t, std::pair<std::wstring, std::wstring>> ctx_invoke_identity_;
     uint32_t next_menu_token_ = 1;
     std::map<uint32_t, uint32_t> menu_session_by_token_;  // token -> query req id
     std::map<uint32_t, uint32_t> menu_token_by_session_;  // query req id -> token

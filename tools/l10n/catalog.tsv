@@ -5165,3 +5165,8 @@ StoreCommunityEmpty	IDS_STORE_COMMUNITY_EMPTY	6435	还没有社区扩展	No comm
 SetupEndRetry	IDS_SETUP_END_RETRY	6436	结束进程并重试	End processes and retry	結束處理程序並重試
 SetupEndConfirm	IDS_SETUP_END_CONFIRM	6437	将结束列表中可核验的占用进程，未保存的内容可能丢失。请先保存工作。是否继续？	End the verified processes in this list? Unsaved work may be lost. Save your work before continuing.	將結束清單中可核驗的占用處理程序，未儲存的內容可能遺失。請先儲存工作。是否繼續？
 SetupEndFailed	IDS_SETUP_END_FAILED	6438	部分进程未能结束，请查看安装日志或手动退出后重试。	Some processes could not be ended. Check the setup log or quit them manually and retry.	部分處理程序未能結束，請查看安裝記錄或手動結束後重試。
+CtxHandlerCrashDisabledTitle	IDS_CTX_HANDLER_CRASH_DISABLED_TITLE	6439	右键扩展已停用	Context menu extension turned off	右鍵擴充功能已停用
+CtxHandlerCrashDisabledFormat	IDS_CTX_HANDLER_CRASH_DISABLED_FORMAT	6440	“{name}”导致右键菜单进程崩溃，已从 Pulse 的右键菜单中停用。请重试；可在 设置 → 系统右键菜单 中重新启用。	"{name}" crashed the context menu process, so it was turned off in Pulse's context menu. Please try again; you can turn it back on in Settings → System context menu.	「{name}」導致右鍵選單程序崩潰，已從 Pulse 的右鍵選單中停用。請重試；可在 設定 → 系統右鍵選單 中重新啟用。
+CtxMenuHostCrashed	IDS_CTX_MENU_HOST_CRASHED	6441	右键菜单进程意外退出，本次操作没有执行，请重试。	The context menu process exited unexpectedly, so the action did not run. Please try again.	右鍵選單程序意外結束，本次操作沒有執行，請重試。
+CtxMenuActionUnavailableTitle	IDS_CTX_MENU_ACTION_UNAVAILABLE_TITLE	6442	右键菜单项已失效	Context menu item is no longer available	右鍵選單項目已失效
+CtxMenuActionUnavailableFormat	IDS_CTX_MENU_ACTION_UNAVAILABLE_FORMAT	6443	当前文件夹不再提供这个菜单项（例如 SVN 操作只在工作副本中可用）。已刷新右键菜单，请重新打开后重试。	This folder no longer offers that menu item (for example, SVN commands only exist in a working copy). The context menu has been refreshed; open it again and retry.	目前資料夾不再提供這個選單項目（例如 SVN 操作只在工作副本中可用）。已重新整理右鍵選單，請重新開啟後重試。
