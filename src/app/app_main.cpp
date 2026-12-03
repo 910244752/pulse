@@ -1,4 +1,5 @@
 #include "picker_saved_followup.h"
+#include "folder_look.h"
 #include "../common/picker_save_request.h"
 #include "win_e_fast_entry.h"
 #include "native_explorer.h"
@@ -81,6 +82,7 @@ namespace pulse::app { bool RunMediaColumnResizeCapture(); }
 #include "../ui/file_operation_dialog.h"
 #include "../ui/batch_rename_dialog.h"
 #include "../ui/quick_preview_window.h"
+#include "../ui/video_preview.h"
 #include "app_sidebar_refresh.h"
 #include "virtual_drop.h"
 #include "cloud_sync_probe.h"
@@ -1362,6 +1364,10 @@ static void NoteUiActivity(AppState& s, HWND hwnd, bool visible) {
     SyncUiTimerRate(s, hwnd, visible);
 }
 
+// A search window not summoned for a few minutes gives back its window,
+// graphics and agents (~10 MB, 10 threads); the next summon builds it again.
+constexpr uint64_t kSearchIdleReleaseMs = 3ull * 60ull * 1000ull;
+
 static void MaintainTrayHibernation(AppState& s) {
     if (HiddenFrameBaselineForTest() || s.isolatedTest) return;
     bool any_visible = s.globalSearchWindow.Visible() || HasVisiblePinnedPreview(s.core);
@@ -1372,6 +1378,7 @@ static void MaintainTrayHibernation(AppState& s) {
     });
 
     const ULONGLONG now = GetTickCount64();
+    s.globalSearchWindow.ReleaseWhenIdle(kSearchIdleReleaseMs);
     if (!any_visible) {
         if (s.core.all_windows_hidden_since_tick == 0) {
             s.core.all_windows_hidden_since_tick = now;
@@ -1764,8 +1771,10 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, 
             s->savedSearches.Load();
             SyncSavedSearchSidebar(*s);
             s->places.Load();
-            if (!s->isolatedTest || s->isolatedTestPersist)
+            if (!s->isolatedTest || s->isolatedTestPersist) {
                 app::AliasStore::Instance().Load(app::GetPulseDataDir() + L"\\aliases.json");
+                app::FolderLookStore::Instance().Load(app::GetPulseDataDir() + L"\\folder_looks.json");
+            }
             app::AliasStore::PinyinHook() = [](std::wstring_view name, std::wstring_view query) {
                 return index::PinyinEligible(query) && static_cast<bool>(index::FindPinyinMatch(name, query));
             };
@@ -1893,6 +1902,10 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, 
         s->renderer.SetRowActions(app::RowActionMask(s->ctxMenuPrefs.builtin_hidden,
             s->ctxMenuPrefs.BuiltinOrder(app::BuiltinMenuSurface::RowButtons)));
         s->renderer.SetThumbnailBadges(s->appPrefs.list_thumbnail_badges);
+        s->renderer.SetFolderCardStyle(s->appPrefs.folder_card_style);
+        s->renderer.SetFolderCardLook(s->appPrefs.folder_card_preset, s->appPrefs.folder_card_photos,
+            s->appPrefs.folder_card_tags, s->appPrefs.folder_card_fan,
+            s->appPrefs.folder_card_glass);
         app::InstallMediaColumns();
         app::SetMediaColumnsEnabled(s->appPrefs.media_columns);
         app::InstallExtensionColumns();
@@ -2763,6 +2776,10 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, 
         if (s) HandleZipMessage(*s, msg, wParam, lParam);
         return 0;
 
+    case WM_OPEN_FAILED:
+        if (s) ShowOpenFailures(*s);
+        return 0;
+
     case WM_OPEN_SESSION_WINDOWS:
         if (s) OpenSessionWindows(*s);
         return 0;
@@ -3560,6 +3577,8 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, 
                 if (!extensions::native::HandleArchiveOpenFallback(*s, path))
                     s->ops.OpenWith(path, false); // Missing/disabled plugin: normal Windows behavior, no loop.
             }
+            // A modal dialog here would hold the ops notification while it is up.
+            if (s->ops.HasOpenFailures()) PostMessageW(hwnd, WM_OPEN_FAILED, 0, 0);
             ops::OpStatus st = s->ops.Status();
             app::hang::SetOperationContext(st.task_id, static_cast<uint32_t>(st.phase),
                 st.completed_items, st.total_items);
@@ -3643,6 +3662,8 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, 
                                            i < completed.destinations.size(); ++i) {
                             // 别名 follow renames, drags, cut-paste and their undo.
                             app::AliasStore::Instance().Move(completed.sources[i],
+                                                             completed.destinations[i]);
+                            app::FolderLookStore::Instance().Move(completed.sources[i],
                                                              completed.destinations[i]);
                             FollowMovedFolder(*s, completed.sources[i], completed.destinations[i]);
                             // Only the items that really moved / were renamed:
@@ -3996,6 +4017,7 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, 
             case 1:
                 s->quickPreview->Initialize(hwnd, WM_QUICK_PREVIEW_NAVIGATE,
                                             WM_QUICK_PREVIEW_OPEN, WM_QUICK_PREVIEW_COMMAND);
+                ui::VideoPreview::WarmPack();
                 pulse::app::startup_trace::Mark("deferred_quick_look");
                 break;
             default:

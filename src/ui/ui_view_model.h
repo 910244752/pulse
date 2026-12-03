@@ -1529,6 +1529,7 @@ struct WindowViewModel {
         int active_plugin_tab = 0;
         uint32_t status_kind = 0;
         std::wstring status_text;
+        float scroll = 0.0f;  // px the header has scrolled away with the page under it
     } native_settings_header;
     bool settings_store_installed = false; // browse wins; both false select legacy packs management
     ExtensionStoreView settings_store_view;
@@ -1583,6 +1584,12 @@ struct WindowViewModel {
     bool settings_list_tag_names = false;
     bool settings_list_selection_outline = false;
     bool settings_list_thumbnail_badges = true;
+    bool settings_folder_card_style = false;
+    int settings_folder_card_preset = 0;
+    bool settings_folder_card_photos = true;
+    bool settings_folder_card_tags = true;
+    bool settings_folder_card_fan = true;
+    int settings_folder_card_glass = 55;
     bool settings_media_columns = true;
     // 缩略图缓存 row: 0 counting, 1 ready, 2 clearing, 3 cleared, 4 no cache
     // folder (SettingsController::ThumbCacheState).
@@ -1606,6 +1613,7 @@ struct WindowViewModel {
     // 文件操作 → 网络位置 (AppPrefs lan_discovery ...).
     bool settings_lan_discovery = true;
     bool settings_network_recent = true;
+    bool settings_recent_items_enabled = true;
     bool settings_hidden_shares = false;
     int settings_lan_cache_mode = 0;  // 0 10 min, 1 1 h, 2 this session
     bool settings_show_hints = true;
@@ -1623,6 +1631,7 @@ struct WindowViewModel {
     int settings_external_open = 0; // 0 smart, 1 tab, 2 new window (multi-window M7b)
     bool settings_close_last_tab = false;
     bool settings_close_tab_double_click = false;
+    bool settings_sidebar_new_tab = false;
     bool settings_confirm_delete = false;
     std::wstring settings_home_folder; // default location; empty = This PC
     int settings_text_render = 0; // 0 auto, 1 sharp, 2 smooth
@@ -1904,6 +1913,8 @@ struct HitTestResult {
         SettingsMtimeRange,
         SettingsMtimePalette,
         SettingsFolderSort,
+        SettingsFolderLook,
+        SettingsFolderGlass,     // 卡片式文件夹 › 玻璃 slider; index = value
         SettingsStartupOpen,
         SettingsNotifyIcon,
         SettingsTabActiveStyle, SettingsTabLayout, SettingsTabRows,

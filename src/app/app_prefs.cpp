@@ -80,6 +80,12 @@ void AppPrefs::ResetToDefaults() {
     photo_wall_hint = true;
     list_selection_outline = false;
     list_thumbnail_badges = true;
+    folder_card_style = false;
+    folder_card_preset = 0;
+    folder_card_photos = true;
+    folder_card_tags = true;
+    folder_card_fan = true;
+    folder_card_glass = 55;
     media_columns = true;
     list_mtime_hint = 1;
     list_mtime_range = 7;
@@ -100,10 +106,12 @@ void AppPrefs::ResetToDefaults() {
     external_open = 0;
     close_window_with_last_tab = true;
     close_tab_on_double_click = false;
+    sidebar_new_tab = false;
     confirm_recycle_delete = false;
     start_in_tray = false;
     lan_discovery = true;
     network_recent_enabled = true;
+    recent_items_enabled = true;
     show_hidden_shares = false;
     lan_cache_mode = 0;
     home_folder.clear();
@@ -151,6 +159,7 @@ void AppPrefs::ResetToDefaults() {
     preview_volume_percent = 100;
     preview_muted = false;
     preview_immersive = true;
+    preview_filmstrip_collapsed = false;
     change_tracking_enabled = false;
     change_tracking_days = 7;
     theme_mode = -1;
@@ -271,6 +280,18 @@ std::wstring AppPrefs::ToJson() const {
     out += list_selection_outline ? L"true" : L"false";
     out += L",\n  \"list_thumbnail_badges\":";
     out += list_thumbnail_badges ? L"true" : L"false";
+    out += L",\n  \"folder_card_style\":";
+    out += folder_card_style ? L"true" : L"false";
+    out += L",\n  \"folder_card_preset\":";
+    out += std::to_wstring(folder_card_preset >= 0 && folder_card_preset <= 7 ? folder_card_preset : 0);
+    out += L",\n  \"folder_card_photos\":";
+    out += folder_card_photos ? L"true" : L"false";
+    out += L",\n  \"folder_card_tags\":";
+    out += folder_card_tags ? L"true" : L"false";
+    out += L",\n  \"folder_card_fan\":";
+    out += folder_card_fan ? L"true" : L"false";
+    out += L",\n  \"folder_card_glass\":";
+    out += std::to_wstring(folder_card_glass >= 0 && folder_card_glass <= 100 ? folder_card_glass : 55);
     out += L",\n  \"media_columns\":";
     out += media_columns ? L"true" : L"false";
     out += L",\n  \"list_mtime_hint\":" + std::to_wstring(list_mtime_hint);
@@ -343,6 +364,8 @@ std::wstring AppPrefs::ToJson() const {
     out += close_window_with_last_tab ? L"true" : L"false";
     out += L",\n  \"close_tab_on_double_click\":";
     out += close_tab_on_double_click ? L"true" : L"false";
+    out += L",\n  \"sidebar_new_tab\":";
+    out += sidebar_new_tab ? L"true" : L"false";
     out += L",\n  \"confirm_recycle_delete\":";
     out += confirm_recycle_delete ? L"true" : L"false";
     out += L",\n  \"start_in_tray\":";
@@ -351,6 +374,8 @@ std::wstring AppPrefs::ToJson() const {
     out += lan_discovery ? L"true" : L"false";
     out += L",\n  \"network_recent_enabled\":";
     out += network_recent_enabled ? L"true" : L"false";
+    out += L",\n  \"recent_items_enabled\":";
+    out += recent_items_enabled ? L"true" : L"false";
     out += L",\n  \"show_hidden_shares\":";
     out += show_hidden_shares ? L"true" : L"false";
     out += L",\n  \"lan_cache_mode\":";
@@ -430,6 +455,8 @@ std::wstring AppPrefs::ToJson() const {
     out += preview_muted ? L"true" : L"false";
     out += L",\n  \"preview_immersive\":";
     out += preview_immersive ? L"true" : L"false";
+    out += L",\n  \"preview_filmstrip_collapsed\":";
+    out += preview_filmstrip_collapsed ? L"true" : L"false";
     out += L",\n  \"change_tracking_enabled\":";
     out += change_tracking_enabled ? L"true" : L"false";
     out += L",\n  \"change_tracking_days\":";
@@ -664,6 +691,14 @@ bool AppPrefs::FromJson(const std::wstring& json) {
     list_tag_name_color = pulse::json::ExtractBool(json, L"list_tag_name_color", false);
     list_selection_outline = pulse::json::ExtractBool(json, L"list_selection_outline", false);
     list_thumbnail_badges = pulse::json::ExtractBool(json, L"list_thumbnail_badges", true);
+    folder_card_style = pulse::json::ExtractBool(json, L"folder_card_style", false);
+    folder_card_preset = pulse::json::ExtractInt(json, L"folder_card_preset", 0);
+    if (folder_card_preset < 0 || folder_card_preset > 7) folder_card_preset = 0;
+    folder_card_photos = pulse::json::ExtractBool(json, L"folder_card_photos", true);
+    folder_card_tags = pulse::json::ExtractBool(json, L"folder_card_tags", true);
+    folder_card_fan = pulse::json::ExtractBool(json, L"folder_card_fan", true);
+    folder_card_glass = pulse::json::ExtractInt(json, L"folder_card_glass", 55);
+    if (folder_card_glass < 0 || folder_card_glass > 100) folder_card_glass = 55;
     media_columns = pulse::json::ExtractBool(json, L"media_columns", true);
     list_mtime_hint = std::clamp(pulse::json::ExtractInt(json, L"list_mtime_hint", 1), 0, 3);
     list_mtime_range = ui::ClampMtimeRange(pulse::json::ExtractInt(json, L"list_mtime_range", 7));
@@ -728,10 +763,12 @@ bool AppPrefs::FromJson(const std::wstring& json) {
     // Missing key = preferences saved before the setting existed: keep their behavior.
     close_window_with_last_tab = pulse::json::ExtractBool(json, L"close_window_with_last_tab", false);
     close_tab_on_double_click = pulse::json::ExtractBool(json, L"close_tab_on_double_click", false);
+    sidebar_new_tab = pulse::json::ExtractBool(json, L"sidebar_new_tab", false);
     confirm_recycle_delete = pulse::json::ExtractBool(json, L"confirm_recycle_delete", false);
     start_in_tray = pulse::json::ExtractBool(json, L"start_in_tray", false);
     lan_discovery = pulse::json::ExtractBool(json, L"lan_discovery", true);
     network_recent_enabled = pulse::json::ExtractBool(json, L"network_recent_enabled", true);
+    recent_items_enabled = pulse::json::ExtractBool(json, L"recent_items_enabled", true);
     show_hidden_shares = pulse::json::ExtractBool(json, L"show_hidden_shares", false);
     lan_cache_mode = std::clamp(pulse::json::ExtractInt(json, L"lan_cache_mode", 0), 0, 2);
     home_folder = pulse::json::ExtractString(json, L"home_folder");
@@ -791,6 +828,7 @@ bool AppPrefs::FromJson(const std::wstring& json) {
     preview_volume_percent = std::clamp(pulse::json::ExtractInt(json, L"preview_volume_percent", 100), 0, 100);
     preview_muted = pulse::json::ExtractBool(json, L"preview_muted", false);
     preview_immersive = pulse::json::ExtractBool(json, L"preview_immersive", true);
+    preview_filmstrip_collapsed = pulse::json::ExtractBool(json, L"preview_filmstrip_collapsed", false);
     change_tracking_enabled = pulse::json::ExtractBool(json, L"change_tracking_enabled", false);
     change_tracking_days = pulse::json::ExtractInt(json, L"change_tracking_days", 7);
     if (change_tracking_days != 1 && change_tracking_days != 3 && change_tracking_days != 7)

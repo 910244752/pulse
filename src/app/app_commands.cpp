@@ -1,4 +1,5 @@
 #include "../ui/settings_page_ids.h"
+#include "folder_look.h"
 #include "extensions/native/command_contributions.h"
 #include "shell_cache_readers.h"
 #include "window_management_ui.h"
@@ -1550,7 +1551,16 @@ bool UnpinSelectedNetworks(AppState& s) {
 void RenameSelected(AppState& s) {
     // A share, a network location, a Recycle Bin item or a locked drive has no
     // name to change here (drives rename their label).
-    if (SelectionCapsOf(s).rename) ShowRenameOverlay(s);
+    const app::SelectionCaps caps = SelectionCapsOf(s);
+    if (!caps.rename) return;
+    // Several files: the same command (F2, the item menu, the strip) opens the
+    // batch rename dialog instead of editing one name in place.
+    const app::Tab* tab = ActiveTab(s);
+    if (caps.kind == app::SelectionKind::Files && tab && tab->SelectedCount() >= 2) {
+        ShowBatchRename(s);
+        return;
+    }
+    ShowRenameOverlay(s);
 }
 
 void ApplyDriveVerbResult(AppState& s, const app::DriveVerbResult& result) {
@@ -1691,7 +1701,60 @@ std::optional<app::native_explorer::Request> NativeExplorerRequestForTab(const a
 }
 }
 
+// 文件夹外观 ▸ (folder card style): follow Settings, one of the seven
+// textures, or a colour. Values are FolderLookStore's; command = base + value.
+static ui::FluentMenuItem BuildFolderLookMenu(int current) {
+    using I = l10n::StringId;
+    ui::FluentMenuItem menu;
+    menu.text = l10n::Get(I::FolderLookMenu);
+    menu.glyph = L"\xE790";  // color
+    const auto row = [&](int value, I name) {
+        ui::FluentMenuItem item;
+        item.command = app::CmdFolderLookBase + value;
+        item.text = l10n::Get(name);
+        item.radio_group = true;
+        item.radio = current == value;
+        return item;
+    };
+    menu.children.push_back(row(0, I::FolderLookDefault));
+    menu.children.back().separator_after = true;
+    static constexpr I kNames[] = {I::FolderCardSilver, I::FolderCardChampagne, I::FolderCardViolet, I::FolderCardCrimson,
+                                   I::FolderCardJade, I::FolderCardMist, I::FolderCardPlum};
+    static constexpr uint32_t kSwatch[] = {0xC3C8D0, 0xD6C3A0, 0x6E4FA8, 0xA21E14, 0x2F5A3C, 0xB8C6E3, 0x4A2F3E};
+    for (int i = 0; i < 7; ++i) {
+        auto item = row(app::kFolderLookTextureFirst + i, kNames[i]);
+        item.has_swatch = true;
+        item.swatch_color = ui::HexColor(kSwatch[i]);
+        menu.children.push_back(std::move(item));
+    }
+    menu.children.back().separator_after = true;
+    ui::FluentMenuItem colors;
+    colors.command = app::CmdFolderLookBase + 19;
+    for (int i = 0; i < app::kFolderLookColorCount; ++i) {
+        ui::FluentMenuSwatch swatch;
+        swatch.command = app::CmdFolderLookBase + app::kFolderLookColorFirst + i;
+        swatch.color = ui::HexColor(app::kFolderLookColors[i]);
+        swatch.checked = current == app::kFolderLookColorFirst + i;
+        colors.quick_swatches.push_back(std::move(swatch));
+    }
+    menu.children.push_back(std::move(colors));
+    return menu;
+}
+
+static void SetFolderLookOfSelection(AppState& s, int look) {
+    const app::Tab* tab = ActiveTab(s);
+    if (!tab || tab->SelectedCount() != 1) return;
+    const auto picked = tab->SelectedIndices();
+    if (picked.empty()) return;
+    const std::wstring folder = EntryFullPath(*tab, picked[0]);
+    if (!folder.empty() && app::FolderLookStore::Instance().Set(folder, look)) InvalidateRect(s.hwnd, nullptr, FALSE);
+}
+
 void DispatchMenuCommand(AppState& s, int cmd) {
+    if (cmd >= app::CmdFolderLookBase && cmd < app::CmdFolderLookBase + 19) {
+        SetFolderLookOfSelection(s, cmd - app::CmdFolderLookBase);
+        return;
+    }
     if (cmd == 35004) { RestoreToolbarDrag(s); return; }
     if (cmd == 35010) { ShowSortDropdown(s); return; }
     if (cmd == 35011) { ShowFilterEditor(s); return; }
@@ -2148,7 +2211,19 @@ bool CanPinNetwork(AppState& s) {
 void AdaptItemMenu(AppState& s, std::vector<ui::FluentMenuItem>& items, const app::SelectionCaps& caps) {
     if (TerminalTarget(s).empty()) EraseCommand(items, app::CmdOpenTerminal);
     if (!CanPinNetwork(s)) EraseCommand(items, app::CmdPinNetwork);
-    if (caps.kind == app::SelectionKind::Files || caps.kind == app::SelectionKind::None) return;
+    if (caps.kind == app::SelectionKind::Files) {
+        // Several files: the strip's 重命名 opens the batch rename dialog, so
+        // the button says so instead of promising a single in-place edit.
+        const app::Tab* tab = ActiveTab(s);
+        if (tab && tab->SelectedCount() >= 2) {
+            for (auto& item : items)
+                for (auto& button : item.quick_swatches)
+                    if (button.command == app::CmdRename && !button.label.empty())
+                        button.label = l10n::Get(l10n::StringId::BatchRename);
+        }
+        return;
+    }
+    if (caps.kind == app::SelectionKind::None) return;
     if (caps.kind == app::SelectionKind::Launchers) {
         // Program icons in This PC: opening the program is all they do. A
         // phone keeps 属性; its other rows are the shell's, from the host.
@@ -2404,6 +2479,21 @@ std::vector<ui::FluentMenuItem> BuildFinderItemMenu(
         auto at = std::find_if(items.begin(), items.end(),
             [](const ui::FluentMenuItem& item) { return item.command == app::CmdCopyPath; });
         items.insert(at == items.end() ? items.end() : std::next(at), std::move(alias));
+    }
+    // 文件夹外观: one folder's own card cover, while folder cards are on (after 设置别名).
+    if (s.appPrefs.folder_card_style && tab && tab->SelectedCount() == 1 && !fs::IsVirtualPath(tab->current_path) &&
+        !IsRecycleTab(tab)) {
+        const auto picked = tab->SelectedIndices();
+        if (!picked.empty() && picked[0] >= 0 && picked[0] < static_cast<int>(tab->EntryCount()) &&
+            tab->EntryAt(static_cast<size_t>(picked[0])).is_dir) {
+            const std::wstring look_folder = EntryFullPath(*tab, picked[0]);
+            if (!look_folder.empty()) {
+                auto at = std::find_if(items.begin(), items.end(),
+                    [](const ui::FluentMenuItem& item) { return item.command == app::CmdSetAlias; });
+                items.insert(at == items.end() ? items.end() : std::next(at),
+                             BuildFolderLookMenu(app::FolderLookStore::Instance().Find(look_folder)));
+            }
+        }
     }
     // 加入暂存区: stage without the clipboard (after 复制路径 / 设置别名).
     if (tab && tab->SelectedCount() > 0 && !IsRecycleTab(tab) && SelectionCapsOf(s).copy) {
@@ -6498,7 +6588,15 @@ void ToggleQuickPreview(AppState& s) {
     }
     if(DeferContentSelection(s,[](AppState& v){ToggleQuickPreview(v);},true)) return;
     ui::QuickPreviewItem item;
-    if (SelectedQuickPreviewItem(s, item)) OpenQuickPreview(s, item, true);
+    if (!SelectedQuickPreviewItem(s, item)) return;
+    OpenQuickPreview(s, item, true);
+    // The preview could not come up (its window failed, the volume is going
+    // away): say so instead of a Space that does nothing.
+    if (!s.quickPreview->visible())
+        s.notification_toast.ShowSnack(s.hwnd, ui::SnackIcon::Suggest,
+            l10n::Get(l10n::StringId::QuickPreviewUnavailable).c_str(),
+            item.name + L" \u00B7 " + l10n::Get(l10n::StringId::QuickPreviewUnavailableHint).c_str(),
+            {}, {}, 5000);
 }
 
 void OpenQuickPreview(AppState& s, const ui::QuickPreviewItem& item, bool activate) {
@@ -6716,6 +6814,10 @@ void ApplySettingsEffects(AppState& s, app::SettingsEffect effects) {
         s.renderer.SetRowActions(app::RowActionMask(s.ctxMenuPrefs.builtin_hidden,
             s.ctxMenuPrefs.BuiltinOrder(app::BuiltinMenuSurface::RowButtons)));
         s.renderer.SetThumbnailBadges(s.appPrefs.list_thumbnail_badges);
+        s.renderer.SetFolderCardStyle(s.appPrefs.folder_card_style);
+        s.renderer.SetFolderCardLook(s.appPrefs.folder_card_preset, s.appPrefs.folder_card_photos,
+            s.appPrefs.folder_card_tags, s.appPrefs.folder_card_fan,
+            s.appPrefs.folder_card_glass);
         app::SetMediaColumnsEnabled(s.appPrefs.media_columns);
         app::SetExtensionColumnPrefs(s.appPrefs.extension_columns_hidden, s.appPrefs.extension_column_widths);
     }

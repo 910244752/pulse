@@ -87,6 +87,7 @@ int MainRenderer::SettingsSliderValueAt(const WindowViewModel& vm, const D2D1_RE
     if (which >= 2 && which <= 4)
         return SettingsSliderValue(SettingsSlider(lay.accent_slider_cells[which - 2], scale_), x, which == 2 ? 360 : 100);
     if (which == 5) return SettingsSliderValue(SettingsSlider(lay.frame_look_row, scale_), x, kFrameTransparencyMax);
+    if (which == 6) return SettingsSliderValue(SettingsSlider(lay.folder_glass_row, scale_), x, 100);
     return which == 0
         ? SettingsSliderValue(SettingsSlider(lay.wallpaper_look_row, scale_), x, kPanelTransparencyMax)
         : SettingsSliderValue(SettingsSlider(lay.wallpaper_blur_row, scale_), x, kWallpaperBlurMax);
@@ -398,8 +399,18 @@ HitTestResult MainRenderer::HitTest(const WindowViewModel& vm, const D2D1_RECT_F
             }
             if(ContainsPt(lay.performance_row,x,y)) {r.region=HitTestResult::SettingsToggle;r.index=4;return r;}
             if(ContainsPt(lay.menu_acrylic_row,x,y)) {r.region=HitTestResult::SettingsToggle;r.index=36;return r;}
-            for(int list_row=0;list_row<7;++list_row)
-                if(ContainsPt(lay.list_style_row[list_row],x,y)) {r.region=HitTestResult::SettingsToggle;r.index=list_row<3 ? 17+list_row : (list_row==3 ? 22 : list_row==4 ? 33 : list_row==5 ? 34 : 80);return r;}
+            if(vm.settings_folder_card_style)
+                for(int i=0;i<8;++i) if(ContainsPt(lay.folder_look_tile[i],x,y)) {r.region=HitTestResult::SettingsFolderLook;r.index=i;return r;}
+            if(vm.settings_folder_card_style && lay.folder_glass_card.bottom>lay.folder_glass_card.top) {
+                const auto& cells=lay.folder_glass_row;
+                if(ContainsPt(D2D1::RectF(cells[0].left-12.0f*scale_,cells[0].top-8.0f*scale_,cells[2].right,cells[2].bottom+8.0f*scale_),x,y)) {
+                    r.region=HitTestResult::SettingsFolderGlass;
+                    r.index=SettingsSliderValue(SettingsSlider(lay.folder_glass_row,scale_),x,100);
+                    return r;
+                }
+            }
+            for(int list_row=0;list_row<11;++list_row)
+                if((list_row<8 || vm.settings_folder_card_style) && ContainsPt(lay.list_style_row[list_row],x,y)) {r.region=HitTestResult::SettingsToggle;r.index=list_row<3 ? 17+list_row : (list_row==3 ? 22 : list_row==4 ? 33 : list_row==5 ? 34 : list_row==6 ? 80 : list_row==7 ? 87 : 80+list_row);return r;}
             if(ContainsPt(lay.double_click_interval_choice,x,y)) {
                 r.region=HitTestResult::SettingsDropdown;r.index=13;return r;
             }
@@ -693,6 +704,9 @@ HitTestResult MainRenderer::HitTest(const WindowViewModel& vm, const D2D1_RECT_F
                 if (ContainsPt(lay.change_tracking_row, x, y)) {
                     r.region = HitTestResult::SettingsToggle; r.index = 8; return r;
                 }
+                if (ContainsPt(lay.recent_items_row, x, y)) {
+                    r.region = HitTestResult::SettingsToggle; r.index = 86; return r;
+                }
                 for (int i = 0; i < 3; ++i) if (vm.settings_change_tracking && ContainsPt(lay.change_days[i], x, y)) {
                     r.region = HitTestResult::SettingsChangeDays; r.index = i; return r;
                 }
@@ -708,6 +722,9 @@ HitTestResult MainRenderer::HitTest(const WindowViewModel& vm, const D2D1_RECT_F
                 }
                 if (ContainsPt(lay.close_tab_double_click_row, x, y)) {
                     r.region = HitTestResult::SettingsToggle; r.index = 35; return r;
+                }
+                if (ContainsPt(lay.sidebar_new_tab_row, x, y)) {
+                    r.region = HitTestResult::SettingsToggle; r.index = 85; return r;
                 }
                 if (ContainsPt(lay.confirm_delete_row, x, y)) {
                     r.region = HitTestResult::SettingsToggle; r.index = 32; return r;
@@ -904,13 +921,14 @@ HitTestResult MainRenderer::HitTest(const WindowViewModel& vm, const D2D1_RECT_F
                 if (ContainsPt(lay.update_auto_row, x, y)) {
                     r.region = HitTestResult::SettingsToggle; r.index = 31; return r;
                 }
-            } else if (vm.settings_page == kSettingsPageNativeExtensions && lay.native_head.on &&
+            } else if (vm.settings_page == kSettingsPageNativeExtensions && lay.native_head.on && y >= lay.content.top &&
                        (ContainsPt(lay.native_head.enable, x, y) || ContainsPt(lay.native_head.enable_label, x, y) ||
                         ContainsPt(lay.native_head.more, x, y))) {
                 r.region = HitTestResult::SettingsPackAction;
                 r.index = static_cast<int>(ContainsPt(lay.native_head.more, x, y) ? PackAction::StoreDetailMore : PackAction::StoreDetailEnable);
                 return r;
             } else if (vm.settings_page == kSettingsPageNativeExtensions && lay.native_head.on) {
+                if (y < lay.content.top) return r;
                 for (int i = 0; i < lay.native_head.tab_count && i < SettingsLayout::DetailHeader::kMaxTabs; ++i) {
                     if (ContainsPt(lay.native_head.tabs[i], x, y)) {
                         r.region = HitTestResult::SettingsPackAction;

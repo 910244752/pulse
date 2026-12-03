@@ -2981,6 +2981,7 @@ struct SettingsLayout {
     // 预览增强包 page (5), see LayoutSettingsPacks.
     D2D1_RECT_F pack_update_all{}, pack_manage{}, pack_native_settings{}, native_settings_content{};
     D2D1_RECT_F native_store_crumb{}; // page 15: "‹ 扩展商店" back to the store
+    float native_header_scroll_max = 0.0f; // page 15: how far the package header can scroll away
     struct DetailHeader { // Shared by store details and focused plugin pages.
         static constexpr int kMaxTabs = 10;
         bool on = false;
@@ -3096,7 +3097,8 @@ struct SettingsLayout {
     D2D1_RECT_F effect_row[kWindowEffectCount]{};
     D2D1_RECT_F menu_acrylic_row{};
     D2D1_RECT_F density_card{};
-    D2D1_RECT_F list_style_row[7]{};
+    D2D1_RECT_F list_style_row[11]{}; D2D1_RECT_F folder_look_row{}, folder_look_tile[8]{};
+    D2D1_RECT_F folder_glass_card{}, folder_glass_row[3]{};  // 卡片式文件夹 › 玻璃
     // 修改时间提示: the style picker; range, colors and switches while it is on.
     D2D1_RECT_F mtime_style_card{}, mtime_style_row[4]{};
     D2D1_RECT_F mtime_range_card{}, mtime_range_row[4]{};
@@ -3133,6 +3135,7 @@ struct SettingsLayout {
     D2D1_RECT_F external_open_row[3]{};
     D2D1_RECT_F close_last_tab_row{};
     D2D1_RECT_F close_tab_double_click_row{};
+    D2D1_RECT_F sidebar_new_tab_row{};
     D2D1_RECT_F confirm_delete_row{};
     D2D1_RECT_F start_in_tray_row{};
     D2D1_RECT_F text_render_card{};
@@ -3171,6 +3174,7 @@ struct SettingsLayout {
     D2D1_RECT_F vertical_tabs_row{};
     D2D1_RECT_F tray_hide_row{};
     D2D1_RECT_F lan_discovery_row{}, network_recent_row{}, hidden_shares_row{};
+    D2D1_RECT_F recent_items_row{};
     D2D1_RECT_F lan_cache_card{}, lan_cache_row[3]{};
     D2D1_RECT_F network_clear_row{}, network_clear_button{};
     D2D1_RECT_F hints_row{};

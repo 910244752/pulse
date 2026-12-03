@@ -724,6 +724,13 @@ public:
     }
     // Grid thumbnails: default-program badge and video playing time.
     void SetThumbnailBadges(bool on) { thumbnail_badges_ = on; }
+    // Icon grids draw folders as cards (cover picture or tint); off = shell folder icons.
+    void SetFolderCardStyle(bool on) { folder_card_style_ = on; }
+    // 卡片封面 (0 mix, 1..7 a texture) and the card options under it.
+    void SetFolderCardLook(int preset, bool photos, bool tags, bool fan, int glass) {
+        folder_card_preset_ = preset; folder_card_photos_ = photos; folder_card_tags_ = tags; folder_card_fan_ = fan;
+        folder_card_glass_ = glass;
+    }
     // Default programs changed (SHCNE_ASSOCCHANGED).
     void InvalidateOpenWithIcons() {
         open_with_icons_.InvalidateAssociations();
@@ -983,6 +990,7 @@ public:
     // Settings > 快捷键: how far to scroll so the open popover is in view (0: it is).
     float SettingsShortcutsRevealDelta(const WindowViewModel& vm, float window_w, float window_h) const;
     D2D1_RECT_F NativeSettingsRect(float window_w, float window_h, const WindowViewModel& vm) const;
+    float NativeSettingsHeaderScrollMax(float window_w, float window_h, const WindowViewModel& vm) const;
     // The layers this window paints over its backdrop below the title bar, as one straight-alpha colour.
     // DWM leaves a docked child window's area out of this window's composition, so an embedded child
     // paints the same wash itself to sit on the page instead of on bare Mica.
@@ -1209,6 +1217,24 @@ private:
     // the shell folder, no paper). Fills [x, x+size] like DrawFolderIcon.
     void DrawEmptyFolderIcon(float x, float y, float size, const Theme& theme,
                              float opacity = 1.0f);
+    // Folder card style: a glass card (the Fold look) in a 256-unit tile box.
+    // `cover` is a texture index (0..7) or kFolderCardTint | RGB; `photo`, when
+    // given, is the host's packed cover (folder_thumbnail.cpp RenderCard).
+    void DrawFolderCard(ID2D1DeviceContext* dc, const D2D1_RECT_F& dest, int cover, uint32_t seed,
+                        ID2D1Bitmap* photo, float opacity, bool empty, bool align_bottom, D2D1_RECT_F* artwork);
+    void DrawFolderCardTile(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, int preset);
+    // The cover of a folder: its own look, empty, tag or Settings (want_photo:
+    // try its first picture first).
+    int FolderCardCoverFor(const ListEntryView& entry, bool empty, uint32_t seed, bool* want_photo) const;
+    struct FolderCardSkin { ComPtr<ID2D1Bitmap> cover[3], mini; float lum = 0.5f; bool tried = false; };
+    static bool BuildFolderCardSkin(ID2D1DeviceContext* dc, std::vector<uint32_t> pixels, UINT w, UINT h,
+                                    FolderCardSkin& skin);
+    const FolderCardSkin* FolderCardSkinFor(ID2D1DeviceContext* dc, int cover);
+    bool EnsureFolderCardResources(ID2D1DeviceContext* dc);
+    bool BuildFolderCardVeils(ID2D1DeviceContext* dc);  // the flap's glass, as 玻璃 sets it
+    // Hover spring of a folder card: only the hovered card and the one it
+    // left move, no work while nothing is hovered. 0 at rest, 1 lifted.
+    float FolderCardLift(const std::wstring& path, bool hovered);
     PreviewDrawResult DrawEntryThumbnail(ID2D1DeviceContext* dc, const D2D1_RECT_F& dest,
         const ListEntryView& entry, ViewMode mode, uint64_t generation, uint32_t pixels,
         float opacity, bool align_bottom, D2D1_RECT_F* artwork, uint32_t* duration = nullptr);
@@ -1389,6 +1415,15 @@ private:
     bool tree_sticky_ = true;
     bool scroll_past_end_ = true;
     bool thumbnail_badges_ = true;
+    bool folder_card_style_ = false;
+    bool folder_card_dark_ = false;  // ink of the pane being drawn (DrawFolderCard)
+    int folder_card_preset_ = 0;
+    bool folder_card_photos_ = true, folder_card_tags_ = true, folder_card_fan_ = true;
+    int folder_card_glass_ = 55, folder_card_glass_built_ = -1;
+    uint32_t folder_card_tag_rgb_ = 0;  // the row being drawn: its first tag, kFolderCardTint | RGB (0 none)
+    float folder_card_lift_ = 0.0f;  // hover lift of the card being drawn, 0..1 (FolderCardLift)
+    struct FolderCardHover { std::wstring path; float t = 0.0f, v = 0.0f; uint64_t at = 0; bool cover = false; };
+    FolderCardHover folder_card_hover_[2];  // the hovered card, and the one settling back
     unsigned row_actions_ = 7u;
     uint32_t details_columns_ = kDetailsColumnsDefault;
     DetailsColumnOrder details_order_ = kDetailsColumnOrderDefault;
@@ -1707,6 +1742,17 @@ private:
     ComPtr<ID2D1PathGeometry> play_triangle_geometry_;
     // Empty-folder icon: back/front in a 24-unit box, and a 96-unit large form.
     ComPtr<ID2D1PathGeometry> empty_folder_geometry_[4];
+    // Folder card resources, owned by folder_card_dc_ (card units 240 x 192).
+    ComPtr<ID2D1PathGeometry> folder_card_back_, folder_card_front_;
+    ComPtr<ID2D1SolidColorBrush> brFolderCard_;
+    ComPtr<ID2D1LinearGradientBrush> folder_card_veil_[2], folder_card_rim_[2], folder_card_sheen_;
+    ComPtr<ID2D1RadialGradientBrush> folder_card_spec_[2], folder_card_shadow_[2];
+    FolderCardSkin folder_card_skins_[8];
+    std::unordered_map<uint32_t, FolderCardSkin> folder_card_tints_;  // tag / chosen colours
+    std::vector<uint32_t> folder_card_silver_;  // CPU copy of the silver silk, recoloured for tints
+    UINT folder_card_silver_w_ = 0, folder_card_silver_h_ = 0;
+    bool folder_card_silver_tried_ = false;
+    ID2D1DeviceContext* folder_card_dc_ = nullptr;
     mutable ComPtr<ID2D1SolidColorBrush> brEmptyFolder_;
     ID2D1DeviceContext* empty_folder_dc_ = nullptr; // owner of the two above
     mutable ComPtr<ID2D1SolidColorBrush> brFpsBg_;

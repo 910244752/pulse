@@ -970,7 +970,7 @@ void FluentMenu::LayoutWindow(POINT screen_pt) {
     if (dropdown_) {
         const int gap = static_cast<int>(std::lround(4 * scale_));
         const RECT placement = AnchoredPopupPosition(dropdown_rect_, mi.rcWork, w, h,
-            ShadowMargin(), gap, dropdown_above_);
+            ShadowMargin(), gap, dropdown_above_, dropdown_right_);
         x = placement.left;
         y = placement.top;
         natural_y = dropdown_rect_.bottom + gap - ShadowMargin();
@@ -1232,7 +1232,8 @@ bool FluentMenu::RenderSurface(const FluentMenuModel& model, int hover_row, int 
             fluent::TextFieldSpec field;
             field.bounds = D2D1::RectF(card.left + 8.0f * scale_, card.top + 6.0f * scale_,
                                        card.right - 8.0f * scale_, card.top + (float)header - 4.0f * scale_);
-            field.placeholder = FilterPlaceholder();
+            const std::wstring placeholder = FilterPlaceholder();  // the spec holds a view
+            field.placeholder = placeholder;
             field.text = filter_query_;
             field.leading_glyph = L"\xE721";
             field.state.focused = true;

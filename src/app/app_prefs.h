@@ -70,6 +70,12 @@ struct AppPrefs {
     bool list_selection_outline = false; // accent outline around selected items (#78)
     // Grid thumbnails: default-program badge, plus playing time on videos.
     bool list_thumbnail_badges = true;
+    bool folder_card_style = false;   // icon grids: folders as cards (cover picture or tint)
+    int folder_card_preset = 0;       // 卡片封面: 0 mix, 1..7 silver champagne violet crimson jade mist plum
+    bool folder_card_photos = true;   // a folder's first picture is its cover
+    bool folder_card_tags = true;     // tagged folders take their first tag's colour
+    bool folder_card_fan = true;      // pages fan out of a hovered card
+    int folder_card_glass = 55;       // 玻璃: how frosted the front flap is, 0 clear .. 100 frosted
     bool media_columns = true;          // 媒体文件夹使用专用列 (media_columns_ui.h)
     // 修改时间提示 (ui/mtime_hint.h): 0 off, 1 dots, 2 bars, 3 text only.
     int list_mtime_hint = 1;
@@ -110,6 +116,7 @@ struct AppPrefs {
     // 网络位置 (Settings → 文件操作): machine-local, not in settings export.
     bool lan_discovery = true;           // look for LAN devices when the network page opens
     bool network_recent_enabled = true;  // remember and list 最近访问
+    bool recent_items_enabled = true;    // record opened files and visited folders
     bool show_hidden_shares = false;     // list C$ / ADMIN$ in a server's shares
     int lan_cache_mode = 0;              // keep found devices: 0 10 min, 1 1 h, 2 this session
     bool sidebar_collapsed = false;   // sidebar folded to its icon rail (Ctrl+B)
@@ -135,6 +142,10 @@ struct AppPrefs {
     bool close_window_with_last_tab = true;
     // Double-clicking a tab closes it, like its close button (app/last_tab_close.h).
     bool close_tab_on_double_click = false;
+    // A plain click on a sidebar row (收藏, 快速访问, 磁盘, 网络, 云盘, 标签,
+    // 工作区, 已保存的搜索) opens it in a new tab; a tab already on that
+    // location is reused. Ctrl+click and the middle button always do.
+    bool sidebar_new_tab = false;
     bool confirm_recycle_delete = false; // ask before Delete moves items to the Recycle Bin
     // Sign-in launches (Run value with --startup) stay hidden behind the tray icon.
     bool start_in_tray = false;
@@ -212,6 +223,7 @@ struct AppPrefs {
     int preview_volume_percent = 100;
     bool preview_muted = false;
     bool preview_immersive = true;   // Quick Look photo viewer for pictures / videos
+    bool preview_filmstrip_collapsed = false;   // photo viewer: filmstrip folded to a handle (H)
     bool change_tracking_enabled = false;
     int change_tracking_days = 7;
     // system / zh-CN / en-US
